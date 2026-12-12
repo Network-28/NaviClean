@@ -80,6 +80,12 @@ For Unraid, set `PUID=99` and `PGID=100` so NaviClean can write to `/mnt/user/ap
 
 When the container stops, NaviClean finishes the file it's moving or retagging, records what an Organize apply has done so far, and then exits; an unfinished apply can be run again to finish. Docker waits only 10 seconds by default, so give it more time: `stop_grace_period: 30s` in Compose, or `--stop-timeout=30` under **Extra Parameters** on Unraid (Advanced View). The image's health check calls `/healthz`, so Docker and Unraid show the container as unhealthy if the web server stops answering.
 
+## Backups
+
+NaviClean backs up its database and settings once a day into `/data/backups/<date>/` and keeps the last 7 (set `NAVICLEAN_BACKUP_KEEP` to change the number, or `0` to turn daily backups off). **Settings → Library & scans → Backups** shows the newest one and has **Back up now**. Backups contain your saved Navidrome password and API keys, like the rest of `/data`.
+
+To restore: stop the container, copy `naviclean.db` and `settings.json` from the backup folder over the ones in `/data`, delete `naviclean.db-wal` and `naviclean.db-shm` in `/data` if they exist, and start the container.
+
 ## Naming model
 
 NaviClean keeps one stable standard naming contract:

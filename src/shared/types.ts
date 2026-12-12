@@ -1247,3 +1247,17 @@ export type DuplicateBulkResolveResult = {
   removedTrackIds: string[];
   errors: string[];
 };
+
+export type BackupSummary = {
+  /** Folder name under the backups directory, e.g. 2026-12-12T03-30-00Z. */
+  name: string;
+  createdAt: string;
+  sizeBytes: number;
+};
+
+export type BackupsView = {
+  directory: string;
+  /** How many daily backups are kept; 0 means daily backups are off. */
+  keep: number;
+  backups: BackupSummary[];
+};

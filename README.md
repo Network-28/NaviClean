@@ -59,6 +59,7 @@ services:
     image: ghcr.io/network-28/naviclean:latest
     container_name: naviclean
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "${NAVICLEAN_PORT:-8080}:8080"
     environment:
@@ -76,6 +77,8 @@ services:
 ```
 
 For Unraid, set `PUID=99` and `PGID=100` so NaviClean can write to `/mnt/user/appdata/naviclean` and the mounted music share.
+
+When the container stops, NaviClean finishes the file it's moving or retagging, records what an Organize apply has done so far, and then exits; an unfinished apply can be run again to finish. Docker waits only 10 seconds by default, so give it more time: `stop_grace_period: 30s` in Compose, or `--stop-timeout=30` under **Extra Parameters** on Unraid (Advanced View). The image's health check calls `/healthz`, so Docker and Unraid show the container as unhealthy if the web server stops answering.
 
 ## Naming model
 

@@ -246,6 +246,19 @@ export function pathKey(value: string) {
   return path.resolve(value).toLowerCase();
 }
 
+/** Folds the write-ahead log into the database file and closes it; used on shutdown. */
+export function closeDb() {
+  if (!database) {
+    return;
+  }
+  try {
+    database.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } finally {
+    database.close();
+    database = null;
+  }
+}
+
 export function closeDbForTests() {
   database?.close();
   database = null;

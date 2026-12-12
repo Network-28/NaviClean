@@ -442,7 +442,7 @@ async function spotifyRequest<T>(
       const message = error instanceof Error && error.message
         ? `: ${error.message}`
         : "";
-      throw new Error(`Spotify catalog request failed after ${spotifyRequestAttempts} attempts${message}`);
+      throw new Error(`Spotify catalog request failed after ${spotifyRequestAttempts} attempts${message}`, { cause: error });
     }
 
     if (isRetryableSpotifyStatus(response.status) && attempt < spotifyRequestAttempts - 1) {

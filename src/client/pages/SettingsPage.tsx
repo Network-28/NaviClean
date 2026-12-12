@@ -1,9 +1,10 @@
-import { Activity, ArrowDown, ArrowUp, Check, Download, Fingerprint, FolderInput, KeyRound, Music2, Save, Shield, SlidersHorizontal } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, Check, Database, Download, Fingerprint, FolderInput, KeyRound, Music2, Save, Shield, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { AuthInfo, CatalogProviderId, EngineStatus, QualityCodecFamily, SettingsView } from "../../shared/types";
+import type { AuthInfo, BackupsView, CatalogProviderId, EngineStatus, QualityCodecFamily, SettingsView } from "../../shared/types";
 import { api } from "../api";
 import { ActionProgress, MessageScreen } from "../components/common";
 import { Badge, Spinner } from "../components/ui";
+import { formatBytes, formatRelative } from "../lib/format";
 import { navigate, useRoute } from "../lib/router";
 
 type SectionId = "account" | "connections" | "identification" | "downloads" | "library";
@@ -277,6 +278,7 @@ export function SettingsPage({ auth, onAuthChange }: { auth: AuthInfo; onAuthCha
         {section === "downloads" && <DownloadSettings settings={settings} update={update} />}
 
         {section === "library" && (
+          <>
           <SettingsCard title="Library" icon={FolderInput} description="Files are organized as Artist / Artist - Album (Year) / Artist - Album (Year) - 01 - Title.">
             <label>
               Library path
@@ -314,6 +316,8 @@ export function SettingsPage({ auth, onAuthChange }: { auth: AuthInfo; onAuthCha
               )}
             </div>
           </SettingsCard>
+          <BackupsCard />
+          </>
         )}
 
         <div className="settings-actions sticky-save-bar">
@@ -591,5 +595,53 @@ function Toggle({
       </span>
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
     </label>
+  );
+}
+
+function BackupsCard() {
+  const [view, setView] = useState<BackupsView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<BackupsView>("/backups").then(setView).catch((error: Error) => setMessage(error.message));
+  }, []);
+
+  const backUpNow = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      setView(await api<BackupsView>("/backups", { method: "POST" }));
+      setMessage("Backup saved.");
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const newest = view?.backups[0];
+  return (
+    <SettingsCard
+      title="Backups"
+      icon={Database}
+      status={view ? (view.keep > 0 ? "On" : "Off") : undefined}
+      description="NaviClean copies its database and settings once a day, so confirmed identities and settings survive a bad update or a damaged file."
+    >
+      {view && (
+        <p className="muted">
+          {view.keep > 0
+            ? `Keeps the last ${view.keep} daily backups in ${view.directory}.`
+            : `Daily backups are off (NAVICLEAN_BACKUP_KEEP=0). Backups made here are saved in ${view.directory}.`}{" "}
+          {newest ? `Newest: ${formatRelative(newest.createdAt)} (${formatBytes(newest.sizeBytes)}).` : "No backups yet."}
+        </p>
+      )}
+      <p className="muted">To restore one, stop NaviClean, copy its naviclean.db and settings.json over the ones in /data, delete naviclean.db-wal and naviclean.db-shm there if they exist, and start NaviClean again.</p>
+      {message && <p className="muted" role="status">{message}</p>}
+      <button className="secondary-button fit" type="button" disabled={busy} onClick={() => void backUpNow()}>
+        {busy ? <Spinner /> : <Database size={16} />}
+        <span>Back up now</span>
+      </button>
+    </SettingsCard>
   );
 }

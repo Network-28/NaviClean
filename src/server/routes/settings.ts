@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { NavidromeScanStatus, SettingsUpdate } from "../../shared/types.js";
+import { backupsView, createBackup } from "../backup.js";
 import { HttpError, route } from "../http.js";
 import { getNavidromeScanStatus, startNavidromeScan, testNavidromeConnection } from "../navidrome.js";
 import { scheduleAutoScan } from "../scan-service.js";
@@ -25,6 +26,15 @@ settingsRouter.put("/settings", route(async (req, res) => {
 
   scheduleAutoScan(next);
   res.json(toSettingsView(next));
+}));
+
+settingsRouter.get("/backups", route(async (_req, res) => {
+  res.json(await backupsView());
+}));
+
+settingsRouter.post("/backups", route(async (_req, res) => {
+  await createBackup();
+  res.json(await backupsView());
 }));
 
 settingsRouter.post("/navidrome/test", route(async (req, res) => {

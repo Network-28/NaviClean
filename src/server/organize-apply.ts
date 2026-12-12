@@ -4,6 +4,7 @@ import { saveCatalog } from "./catalog.js";
 import { startOrganizeRun } from "./organize-journal.js";
 import { invalidateOrganizeEvaluationCache } from "./organize-service.js";
 import { applyOrganizePlan } from "./organizer.js";
+import { shutdownSignal } from "./shutdown-signal.js";
 import { moveTrackDecisions } from "./track-decisions.js";
 
 const applyStatus: OrganizeApplyStatus = {
@@ -61,7 +62,7 @@ async function applyAndRecord(plan: OrganizePlan, tracks: TrackFile[], label: st
   const run = startOrganizeRun(label);
   const result = await applyOrganizePlan(plan, tracks, run.record, (processed) => {
     applyStatus.processed = processed;
-  }).finally(() => {
+  }, shutdownSignal).finally(() => {
     applyStatus.runId = run.close();
   });
   applyStatus.moved = result.moved;

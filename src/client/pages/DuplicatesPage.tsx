@@ -17,7 +17,7 @@ import type {
 import { api } from "../api";
 import { ActionProgress, EmptyState } from "../components/common";
 import { albumReleaseLabel, qualitySummary } from "../lib/format";
-import { workflowBlockerSummary } from "./OrganizePage";
+import { workflowBlockerSummary } from "./organize/preview";
 
 export function DuplicatesPage({
   stats,

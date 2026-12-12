@@ -2,7 +2,7 @@ import type {
   OrganizeCollisionCandidate,
   TrackFile
 } from "../../shared/types";
-import type { OrganizePreviewItem } from "../pages/OrganizePage";
+import type { OrganizePreviewItem } from "../pages/organize/preview";
 
 export function navidromeMatchMethodLabel(method: NonNullable<OrganizePreviewItem["navidromeEnrichment"]>["matchMethod"]) {
   if (method === "absolute-path") {

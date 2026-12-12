@@ -23,6 +23,8 @@ import { isTrackKeepManaged, normalizeTrackKeepManagedBy } from "./trackkeep.js"
 import { isInsidePath, mapWithConcurrency, sha1, toPosixRelative } from "./utils.js";
 
 const unknownReleaseYear = "Unknown Year";
+// Control characters are not allowed in file names.
+// eslint-disable-next-line no-control-regex
 const controlCharacters = /[\u0000-\u001f]/g;
 const combiningMarks = /[\u0300-\u036f]/g;
 const reservedWindowsNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -432,7 +434,8 @@ export async function applyOrganizePlan(
   plan: OrganizePlan,
   tracks: TrackFile[] = [],
   journal?: (entry: OrganizeJournalEntry) => void,
-  onProgress?: (processed: number) => void
+  onProgress?: (processed: number) => void,
+  signal?: AbortSignal
 ): Promise<OrganizeApplyResult> {
   const result: OrganizeApplyResult = {
     moved: 0,
@@ -443,6 +446,15 @@ export async function applyOrganizePlan(
   const tracksById = new Map(tracks.map((track) => [track.id, track]));
 
   for (const item of plan.items) {
+    // Stop between files, never inside one: the files already moved are recorded by the caller,
+    // and the rest stay where they are for the next apply.
+    if (signal?.aborted) {
+      result.errors.push(
+        `Stopped after ${result.moved.toLocaleString()} moved file(s) because NaviClean was shutting down. Apply again to finish.`
+      );
+      break;
+    }
+
     if (item.status !== "ready") {
       result.skipped += 1;
       result.items.push({ ...item, applied: false });
@@ -603,7 +615,7 @@ function padTwo(value: number) {
 }
 
 function pathTokenValue(value: string) {
-  return value.replace(/[\/]+/g, " ").replace(/\s+/g, " ").trim();
+  return value.replace(/[/]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function collapseSeparators(value: string) {

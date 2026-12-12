@@ -11,7 +11,8 @@
     "test": "tsx --import ./tests/helpers/isolate-data-dir.ts --test tests/*.test.ts",
     "build": "tsc -p tsconfig.server.json && vite build",
     "start": "node --disable-warning=ExperimentalWarning dist/server/server/index.js",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json",
+    "test:e2e": "playwright test"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -27,6 +28,7 @@
     "react-dom": "^19.2.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
     "@types/node": "^25.9.3",

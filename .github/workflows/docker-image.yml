@@ -7,6 +7,10 @@ on:
       - dev
     tags:
       - "v*.*.*"
+  pull_request:
+    branches:
+      - main
+      - dev
   workflow_dispatch:
 
 permissions:
@@ -40,6 +44,8 @@ jobs:
 
   build:
     needs: test
+    # Pull requests only run the checks; images are built from pushed branches and tags.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -17,13 +17,32 @@ import { scanRouter } from "./routes/scan.js";
 import { settingsRouter } from "./routes/settings.js";
 import { spotifyRouter } from "./routes/spotify.js";
 import { getScanStatus, scheduleAutoScan } from "./scan-service.js";
+import { securityHeaders } from "./security-headers.js";
 import { loadSettings } from "./settings.js";
+import { installShutdownHandlers } from "./shutdown.js";
+import { isShuttingDown } from "./shutdown-signal.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8080);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 app.set("trust proxy", trustProxySetting());
+app.disable("x-powered-by");
+app.use(securityHeaders);
+
+// Used by the container health check; answers before sign-in.
+app.get("/healthz", (_req, res) => {
+  res.status(isShuttingDown() ? 503 : 200).json({ ok: !isShuttingDown() });
+});
+
+app.use((_req, res, next) => {
+  if (isShuttingDown()) {
+    res.setHeader("Connection", "close");
+    res.status(503).json({ error: "NaviClean is restarting. Try again in a moment." });
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: "2mb" }));
 
 app.use("/api", authRouter);
@@ -41,7 +60,7 @@ if (process.env.NODE_ENV === "production") {
 
 app.use(errorHandler);
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`NaviClean listening on ${port}`);
   void loadSettings()
     .then(scheduleAutoScan)
@@ -53,6 +72,8 @@ app.listen(port, () => {
   setEngineStatusSettingsLoader(loadSettings);
   startBackgroundWork(loadSettings);
 });
+
+installShutdownHandlers(server);
 
 // Library changes made by the download engine invalidate the cached organize plan.
 subscribe((event) => {

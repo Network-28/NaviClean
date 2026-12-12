@@ -73,6 +73,14 @@ export async function scanAndWait(): Promise<ScanStatus> {
   return scanStatus;
 }
 
+/** Cancels the next daily scan; used on shutdown. */
+export function stopAutoScan() {
+  if (autoScanTimer) {
+    clearTimeout(autoScanTimer);
+    autoScanTimer = null;
+  }
+}
+
 export function scheduleAutoScan(settings: PrivateSettings) {
   if (autoScanTimer) {
     clearTimeout(autoScanTimer);

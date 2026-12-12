@@ -15,7 +15,8 @@ import type {
 import { loadCatalog, saveCatalog, upsertCatalogTracks } from "../catalog.js";
 import { execute, parseJson, queryAll } from "../db.js";
 import { moveFileNoOverwrite } from "../file-ops.js";
-import { withLibraryLock } from "../library-lock.js";
+import { LibraryLockClosedError, withLibraryLock } from "../library-lock.js";
+import { isShuttingDown } from "../shutdown-signal.js";
 import { publish } from "../events.js";
 import { trashLibraryTracks } from "../library.js";
 import {
@@ -312,13 +313,16 @@ async function pump() {
       if (inFlight.size >= concurrency) {
         break;
       }
-      const next = nextRunnableItem();
+      const next = isShuttingDown() ? null : nextRunnableItem();
       if (!next) {
         break;
       }
       inFlight.add(next.item.id);
       void processItem(next.job, next.item)
         .catch((error) => {
+          if (error instanceof LibraryLockClosedError) {
+            return;
+          }
           next.item.status = "failed";
           next.item.error = (error as Error).message;
           touch(next.job);
@@ -529,6 +533,10 @@ async function acquireCandidate(
     touch(job);
     return "done";
   } catch (error) {
+    if (error instanceof LibraryLockClosedError) {
+      // Shutting down: leave the item active so it resumes after the restart.
+      throw error;
+    }
     if (error instanceof VerificationFailure) {
       recordAttempt(item, candidate, error.result.reason, error.result.message);
       quarantineCandidate(candidate.id, item.track.key, error.result.reason, error.result.message);

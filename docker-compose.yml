@@ -3,6 +3,8 @@ services:
     image: ghcr.io/network-28/naviclean:latest
     container_name: naviclean
     restart: unless-stopped
+    # Lets a running move or retag finish when the container stops (Docker's default is 10 s).
+    stop_grace_period: 30s
     ports:
       - "${NAVICLEAN_PORT:-8080}:8080"
     environment:

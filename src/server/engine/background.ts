@@ -33,6 +33,14 @@ export function startBackgroundWork(loadSettings: () => Promise<PrivateSettings>
   setTimeout(tick, 30_000).unref();
 }
 
+/** Stops the Wanted and follow loops; used on shutdown. */
+export function stopBackgroundWork() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
 export async function runBackgroundPass(loadSettings: () => Promise<PrivateSettings>, options: { forceFollows?: boolean } = {}) {
   if (running) {
     return;

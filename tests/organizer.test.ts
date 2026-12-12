@@ -944,3 +944,27 @@ function track(overrides: Partial<TrackFile> = {}): TrackFile {
     ...overrides
   };
 }
+
+test("an organize apply stops between files once shutdown starts", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "naviclean-organizer-"));
+
+  try {
+    const sourcePath = path.join(root, "Unsorted", "Track.mp3");
+    const tracks = [track({ id: "source", absolutePath: sourcePath, relativePath: "Unsorted/Track.mp3" })];
+    await fs.mkdir(path.dirname(sourcePath), { recursive: true });
+    await fs.writeFile(sourcePath, "local-copy");
+
+    const plan = await buildOrganizePlan(tracks, settings({ libraryPath: root }));
+    assert.equal(plan.summary.ready, 1);
+
+    const controller = new AbortController();
+    controller.abort();
+    const result = await applyOrganizePlan(plan, [], undefined, undefined, controller.signal);
+
+    assert.equal(result.moved, 0);
+    assert.match(result.errors[0] ?? "", /shutting down/);
+    assert.equal(await fs.readFile(sourcePath, "utf8"), "local-copy");
+  } finally {
+    await fs.rm(root, { force: true, recursive: true });
+  }
+});

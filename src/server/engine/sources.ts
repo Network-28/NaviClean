@@ -2,20 +2,17 @@ import path from "node:path";
 import type { CatalogProviderCandidate, CatalogProviderId, DownloadTrack } from "../../shared/types.js";
 import {
   commandAvailable,
-  extractYoutubeVideoIdFromValue,
   findDownloadedPath,
   matchingOutputPaths,
   parseYtDlpSourceInfo,
-  resolveProviderSource,
   runQueuedYoutubeDownload,
   runYtDlp,
   runYtDlpSearch,
-  splitProviderArtists,
-  stripHtmlEntities,
   type ProviderDownloadFormat,
   type ProviderDownloadQuality,
   type YtDlpSearchEntry
 } from "../providers.js";
+import { extractYoutubeVideoIdFromValue, resolveProviderSource, splitProviderArtists, stripHtmlEntities } from "../provider-urls.js";
 import { scoreCandidate, type CandidateFacts } from "./scoring.js";
 
 /**

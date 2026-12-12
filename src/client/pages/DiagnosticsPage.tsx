@@ -24,7 +24,7 @@ import { api } from "../api";
 import { ActionProgress, EmptyState, StatusPill } from "../components/common";
 import { albumReleaseLabel, formatBytes, formatDuration, isTrackKeepManaged, libraryMeta, navidromeMatchMethodLabel, pluralize, qualitySummary, trackNumberLabel } from "../lib/format";
 import { libraryTrashNotice } from "./LibraryPage";
-import { SpotifyMetadataSearchPanel, SpotifyMetadataToggle, useSpotifyMetadataSearch } from "./OrganizePage";
+import { SpotifyMetadataSearchPanel, SpotifyMetadataToggle, useSpotifyMetadataSearch } from "./organize/spotify-resolver";
 
 export type UnindexedFilter = "all" | "possible-stale-scan" | "no-api-match";
 export const unindexedPageSize = 150;

@@ -4,14 +4,12 @@ import type { DownloadTrack, TrackFile } from "../../shared/types.js";
 import { musicBrainzMetadataPairs, tagFamily, writeTagLibMusicBrainzIds } from "../canonical-tags.js";
 import { withIdentity } from "../identity.js";
 import {
-  downloadCoverImage,
   formatFfmpegError,
   providerDownloadProfile,
-  providerMetadataArgsForSpotifyTrack,
-  writeTaggedAudioFile,
   type CatalogProviderTrack,
   type ProviderDownloadFormat
 } from "../providers.js";
+import { downloadCoverImage, providerMetadataArgsForSpotifyTrack, writeTaggedAudioFile } from "../provider-tagging.js";
 import type { PrivateSettings } from "../settings.js";
 import { sha1, toPosixRelative } from "../utils.js";
 
@@ -158,7 +156,7 @@ export async function tagStagedDownload(stagedPath: string, track: DownloadTrack
     await fs.rename(tempPath, stagedPath);
   } catch (error) {
     await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    throw new Error(`Could not tag the downloaded audio: ${formatFfmpegError(error)}`);
+    throw new Error(`Could not tag the downloaded audio: ${formatFfmpegError(error)}`, { cause: error });
   } finally {
     if (coverPath) {
       await fs.rm(coverPath, { force: true }).catch(() => undefined);

@@ -181,7 +181,7 @@ async function collectRecycleBinEntries(root: string) {
         continue;
       }
 
-      throw new Error(`Unable to read recycle bin ${current}: ${(error as Error).message}`);
+      throw new Error(`Unable to read recycle bin ${current}: ${(error as Error).message}`, { cause: error });
     }
 
     if (current !== root && directoryEntries.length === 0) {

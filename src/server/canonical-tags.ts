@@ -95,7 +95,7 @@ export async function writeCanonicalTags(filePath: string, track: TrackFile) {
     });
   } catch (error) {
     const details = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not write confirmed tags; the original file was left in place. ${details}`);
+    throw new Error(`Could not write confirmed tags; the original file was left in place. ${details}`, { cause: error });
   }
 }
 

@@ -77,6 +77,12 @@ services:
 
 For Unraid, set `PUID=99` and `PGID=100` so NaviClean can write to `/mnt/user/appdata/naviclean` and the mounted music share.
 
+## Backups
+
+NaviClean backs up its database and settings once a day into `/data/backups/<date>/` and keeps the last 7 (set `NAVICLEAN_BACKUP_KEEP` to change the number, or `0` to turn daily backups off). **Settings → Library & scans → Backups** shows the newest one and has **Back up now**. Backups contain your saved Navidrome password and API keys, like the rest of `/data`.
+
+To restore: stop the container, copy `naviclean.db` and `settings.json` from the backup folder over the ones in `/data`, delete `naviclean.db-wal` and `naviclean.db-shm` in `/data` if they exist, and start the container.
+
 ## Naming model
 
 NaviClean keeps one stable standard naming contract:

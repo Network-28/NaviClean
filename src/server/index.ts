@@ -2,6 +2,7 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { flagDefaultPassword, pruneExpiredSessions, requireAuth } from "./auth.js";
+import { scheduleBackups } from "./backup.js";
 import { publishEngineStatus, setEngineStatusSettingsLoader, startBackgroundWork } from "./engine/background.js";
 import { initializeDownloadEngine } from "./engine/jobs.js";
 import { subscribe } from "./events.js";
@@ -48,6 +49,7 @@ app.listen(port, () => {
     .catch((error) => console.error("Failed to schedule daily scan:", error));
   void flagDefaultPassword().catch((error) => console.error("Failed to check the default password:", error));
   pruneExpiredSessions();
+  scheduleBackups();
   pruneHttpCache();
   initializeDownloadEngine(loadSettings);
   setEngineStatusSettingsLoader(loadSettings);

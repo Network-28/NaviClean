@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { flagDefaultPassword, pruneExpiredSessions, requireAuth } from "./auth.js";
 import { publishEngineStatus, setEngineStatusSettingsLoader, startBackgroundWork } from "./engine/background.js";
 import { initializeDownloadEngine } from "./engine/jobs.js";
+import { compressResponses } from "./compression.js";
 import { subscribe } from "./events.js";
 import { errorHandler } from "./http.js";
 import { pruneHttpCache } from "./http-cache.js";
@@ -43,6 +44,7 @@ app.use((_req, res, next) => {
   }
   next();
 });
+app.use(compressResponses);
 app.use(express.json({ limit: "2mb" }));
 
 app.use("/api", authRouter);

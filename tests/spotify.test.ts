@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { providerMetadataArgsForSpotifyTrack } from "../src/server/providers.js";
+import { providerMetadataArgsForSpotifyTrack } from "../src/server/provider-tagging.js";
 import {
   buildSpotifyDownloadPlan,
   getSpotifyAlbumDetail,

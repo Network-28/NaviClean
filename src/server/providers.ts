@@ -7,12 +7,12 @@ import type { CatalogProviderId, TrackFile } from "../shared/types.js";
 import { execute } from "./db.js";
 import { buildDuplicateKey } from "./matching.js";
 import type { PrivateSettings } from "./settings.js";
-import { trackKeepMetadataTagsForSpotifyTrack } from "./trackkeep.js";
 import { sha1 } from "./utils.js";
 
 /**
  * Media plumbing shared by every download source: yt-dlp invocation, the global YouTube
- * pacing queue, staging directories, Opus/MP3 normalization, and tag/artwork writing.
+ * pacing queue, staging directories and Opus/MP3 normalization. Tag and artwork writing is in
+ * provider-tagging.ts, and source URL validation in provider-urls.ts.
  */
 
 /** Spotify-shaped track description, kept for TrackKeep-compatible tagging. */
@@ -57,6 +57,7 @@ type ExecFileError = Error & {
 };
 
 export type ProviderDownloadFormat = "opus" | "mp3";
+
 export type ProviderDownloadQuality = 160 | 192 | 256 | 320;
 
 type ProviderDownloadProfile = {
@@ -75,17 +76,26 @@ export type StagedAudioEncoding = {
   durationSeconds: number | null;
 };
 
-const execFileAsync = promisify(execFile);
+export const execFileAsync = promisify(execFile);
+
 const defaultProviderSearchTimeoutMs = 20_000;
+
 const defaultProviderDownloadTimeoutMs = 600_000;
+
 const youtubeDownloadSpacingMs = 10_000;
+
 const youtubeDownloadBatchSize = 5;
+
 const youtubeDownloadBatchCooldownMs = 120_000;
+
 const stagingRootSegments = [".naviclean", "tmp", "provider-downloads"];
+
 const defaultYtDlpJsRuntime = "node";
 
 let youtubeDownloadQueue: Promise<void> = Promise.resolve();
+
 let youtubeDownloadsSinceCooldown = 0;
+
 let lastYoutubeDownloadFinishedAt = 0;
 
 export function providerDownloadProfile(
@@ -130,7 +140,7 @@ export async function runYtDlpSearch(searchUrl: string) {
       }
     ));
   } catch (error) {
-    throw new Error(formatYtDlpError(error, "YouTube search failed."));
+    throw new Error(formatYtDlpError(error, "YouTube search failed."), { cause: error });
   }
 
   return JSON.parse(stdout.toString()) as YtDlpSearchResult;
@@ -160,7 +170,7 @@ export async function runYtDlp({
       }
     ));
   } catch (error) {
-    throw new Error(formatYtDlpError(error, "Provider download failed.", downloadUrl));
+    throw new Error(formatYtDlpError(error, "Provider download failed.", downloadUrl), { cause: error });
   }
 
   return stdout.toString();
@@ -233,7 +243,7 @@ export async function normalizeStagedAudioFile({
       { maxBuffer: 1024 * 1024 * 2, timeout: 60_000 }
     );
   } catch (error) {
-    throw new Error(`Provider audio normalization failed: ${formatFfmpegError(error)}`);
+    throw new Error(`Provider audio normalization failed: ${formatFfmpegError(error)}`, { cause: error });
   }
 
   await fs.rm(stagedPath, { force: true }).catch(() => undefined);
@@ -293,7 +303,7 @@ export async function withProviderFormatFallback<T>(
     try {
       return await attempt("mp3");
     } catch (mp3Error) {
-      throw new Error(`Provider download failed as Opus and MP3 fallback. Opus: ${errorMessage(opusError)} MP3: ${errorMessage(mp3Error)}`);
+      throw new Error(`Provider download failed as Opus and MP3 fallback. Opus: ${errorMessage(opusError)} MP3: ${errorMessage(mp3Error)}`, { cause: mp3Error });
     }
   }
 }
@@ -305,197 +315,6 @@ function isProviderFormatFailure(error: unknown) {
     "invalid audio format", "libopus", "postprocessing", "requested audio format",
     "unsupported codec", "provider audio normalization failed"
   ].some((needle) => message.includes(needle));
-}
-
-export function providerMetadataArgsForSpotifyTrack(track: CatalogProviderTrack) {
-  const releaseDate = track.albumReleaseDate || (track.albumReleaseYear ? String(track.albumReleaseYear) : "");
-  const metadataArgs = [
-    "-metadata",
-    `title=${track.name}`,
-    "-metadata",
-    `artist=${track.artists.join("; ")}`,
-    "-metadata",
-    `album=${track.album}`,
-    "-metadata",
-    `album_artist=${track.albumArtist}`,
-    "-metadata",
-    `track=${track.trackNumber}`,
-    "-metadata",
-    `disc=${track.discNumber}`
-  ];
-
-  if (track.isrc) {
-    metadataArgs.push("-metadata", `isrc=${track.isrc}`);
-  }
-
-  if (releaseDate) {
-    metadataArgs.push("-metadata", `date=${releaseDate}`);
-    metadataArgs.push("-metadata", `releasedate=${releaseDate}`);
-  }
-
-  if (track.albumType.trim().toLowerCase() === "compilation") {
-    metadataArgs.push("-metadata", "compilation=1");
-  }
-
-  if (track.spotifyUrl) {
-    metadataArgs.push("-metadata", `comment=Spotify metadata: ${track.spotifyUrl}`);
-  }
-
-  for (const tag of trackKeepMetadataTagsForSpotifyTrack({
-    albumId: track.albumId,
-    isrc: track.isrc,
-    trackId: track.id
-  })) {
-    metadataArgs.push("-metadata", `${tag.key}=${tag.value}`);
-  }
-
-  return metadataArgs;
-}
-
-export async function writeTaggedAudioFile(
-  filePath: string,
-  tempPath: string,
-  metadataArgs: string[],
-  coverPath: string | null
-) {
-  const isOpus = path.extname(tempPath).toLowerCase() === ".opus";
-  const pictureMetadataPath = coverPath && isOpus
-    ? await writeOggOpusPictureMetadataFile(tempPath, coverPath)
-    : null;
-
-  try {
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-i",
-        filePath,
-        ...(pictureMetadataPath ? ["-f", "ffmetadata", "-i", pictureMetadataPath] : []),
-        ...(coverPath && !isOpus ? ["-i", coverPath] : []),
-        "-map",
-        "0:a:0",
-        ...(coverPath && !isOpus ? ["-map", "1:v:0"] : []),
-        "-map_metadata",
-        pictureMetadataPath ? "1" : "-1",
-        "-map_metadata:s:a:0",
-        "-1",
-        "-c:a",
-        "copy",
-        ...(coverPath && !isOpus
-          ? [
-              "-c:v",
-              "mjpeg",
-              "-disposition:v:0",
-              "attached_pic",
-              "-metadata:s:v",
-              "title=Album cover",
-              "-metadata:s:v",
-              "comment=Cover (front)"
-            ]
-          : []),
-        ...(path.extname(tempPath).toLowerCase() === ".mp3" ? ["-id3v2_version", "3"] : []),
-        ...metadataArgs,
-        tempPath
-      ],
-      {
-        maxBuffer: 1024 * 1024 * 2,
-        timeout: 60_000
-      }
-    );
-  } finally {
-    if (pictureMetadataPath) {
-      await fs.rm(pictureMetadataPath, { force: true }).catch(() => undefined);
-    }
-  }
-}
-
-export async function writeOggOpusPictureMetadataFile(audioTempPath: string, coverPath: string) {
-  const parsedPath = path.parse(audioTempPath);
-  const metadataPath = path.join(parsedPath.dir, `${parsedPath.name}.naviclean-picture.ffmetadata`);
-  const pictureBlock = await flacPictureBlockBase64(coverPath);
-  await fs.writeFile(
-    metadataPath,
-    [";FFMETADATA1", `METADATA_BLOCK_PICTURE=${escapeFfmetadataValue(pictureBlock)}`, ""].join("\n"),
-    "utf8"
-  );
-  return metadataPath;
-}
-
-function escapeFfmetadataValue(value: string) {
-  return value.replaceAll("\\", "\\\\").replaceAll("\n", "\\\n").replaceAll("=", "\\=").replaceAll(";", "\\;").replaceAll("#", "\\#");
-}
-
-async function flacPictureBlockBase64(coverPath: string) {
-  const imageBytes = await fs.readFile(coverPath);
-  const mimeBytes = Buffer.from(coverMimeType(coverPath), "utf8");
-  const descriptionBytes = Buffer.from("Cover (front)", "utf8");
-  return Buffer.concat([
-    uint32Be(3), uint32Be(mimeBytes.length), mimeBytes,
-    uint32Be(descriptionBytes.length), descriptionBytes,
-    uint32Be(0), uint32Be(0), uint32Be(0), uint32Be(0),
-    uint32Be(imageBytes.length), imageBytes
-  ]).toString("base64");
-}
-
-function coverMimeType(coverPath: string) {
-  const extension = path.extname(coverPath).toLowerCase();
-  return extension === ".png" ? "image/png" : extension === ".webp" ? "image/webp" : "image/jpeg";
-}
-
-function uint32Be(value: number) {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return bytes;
-}
-
-/** Downloads cover art next to a staged file; returns null when artwork is unavailable. */
-export async function downloadCoverImage(directory: string, fileBase: string, imageUrl: string | null) {
-  if (!imageUrl) {
-    return null;
-  }
-
-  let url: URL;
-
-  try {
-    url = new URL(imageUrl);
-  } catch {
-    return null;
-  }
-
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    return null;
-  }
-
-  try {
-    const response = await fetch(url, {
-      headers: { "User-Agent": "NaviClean/0.7 ( https://github.com/Network-28/NaviClean )" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(15_000)
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const contentType = response.headers.get("content-type") ?? "";
-
-    if (contentType && !contentType.toLowerCase().startsWith("image/")) {
-      return null;
-    }
-
-    const bytes = Buffer.from(await response.arrayBuffer());
-
-    if (!bytes.length) {
-      return null;
-    }
-
-    const coverPath = path.join(directory, `${fileBase}.naviclean-cover${coverExtension(contentType)}`);
-    await fs.writeFile(coverPath, bytes);
-
-    return coverPath;
-  } catch {
-    return null;
-  }
 }
 
 export function providerTrackToTrackFile(settings: PrivateSettings, track: CatalogProviderTrack): TrackFile {
@@ -648,150 +467,6 @@ export function recordDownloadProvenance(entry: {
   execute("INSERT INTO download_log (data, created_at) VALUES (?, ?)", JSON.stringify({ ...entry, confirmedAt: now }), now);
 }
 
-export function assertProvider(value: string): CatalogProviderId {
-  if (value === "youtube" || value === "jiosaavn") {
-    return value;
-  }
-
-  throw new Error("Choose YouTube or JioSaavn.");
-}
-
-export function resolveProviderSource(providerId: CatalogProviderId, input: string) {
-  const sourceUrl = input.trim();
-
-  if (!sourceUrl) {
-    throw new Error("Search and choose a provider candidate before downloading.");
-  }
-
-  const url = parseHttpsUrl(sourceUrl);
-
-  if (providerId === "youtube") {
-    assertYoutubeUrl(url);
-  } else {
-    assertJioSaavnSongUrl(url);
-  }
-
-  return { sourceUrl };
-}
-
-/** Works out which provider a pasted URL belongs to, validating it along the way. */
-export function providerForUrl(input: string): CatalogProviderId {
-  const url = parseHttpsUrl(input.trim());
-  const hostname = url.hostname.toLowerCase();
-  if (hostname.endsWith("youtube.com") || hostname === "youtu.be") {
-    assertYoutubeUrl(url);
-    return "youtube";
-  }
-  if (hostname.endsWith("jiosaavn.com") || hostname.endsWith("saavn.com")) {
-    assertJioSaavnSongUrl(url);
-    return "jiosaavn";
-  }
-  throw new Error("Paste a YouTube video or JioSaavn song link.");
-}
-
-function parseHttpsUrl(value: string) {
-  let url: URL;
-
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error("Choose a valid provider result.");
-  }
-
-  if (url.protocol !== "https:") {
-    throw new Error("Provider downloads require an HTTPS source URL.");
-  }
-
-  return url;
-}
-
-function assertYoutubeUrl(url: URL) {
-  const hostname = url.hostname.toLowerCase();
-  const isYoutube =
-    hostname === "youtube.com" ||
-    hostname === "www.youtube.com" ||
-    hostname === "m.youtube.com" ||
-    hostname === "music.youtube.com" ||
-    hostname === "youtu.be";
-
-  if (!isYoutube) {
-    throw new Error("Choose a youtube.com or youtu.be result for YouTube.");
-  }
-
-  if (hostname !== "youtu.be" && url.pathname !== "/watch") {
-    throw new Error("Choose a single YouTube video, not a playlist page.");
-  }
-
-  if (hostname !== "youtu.be" && !url.searchParams.get("v")) {
-    throw new Error("Choose a single YouTube video result.");
-  }
-}
-
-function assertJioSaavnSongUrl(url: URL) {
-  const hostname = url.hostname.toLowerCase();
-
-  if (
-    hostname !== "jiosaavn.com" &&
-    hostname !== "www.jiosaavn.com" &&
-    hostname !== "saavn.com" &&
-    hostname !== "www.saavn.com"
-  ) {
-    throw new Error("Choose a JioSaavn song result.");
-  }
-
-  if (!url.pathname.includes("/song/")) {
-    throw new Error("Choose a single JioSaavn song, not an album or playlist.");
-  }
-}
-
-function sanitizeYoutubeVideoId(value: string) {
-  const match = value.match(/^[A-Za-z0-9_-]{6,20}$/);
-
-  return match?.[0] ?? null;
-}
-
-export function extractYoutubeVideoIdFromValue(value: string) {
-  const directId = sanitizeYoutubeVideoId(value);
-
-  if (directId) {
-    return directId;
-  }
-
-  try {
-    const url = new URL(value);
-    const hostname = url.hostname.toLowerCase();
-
-    if (hostname === "youtu.be") {
-      return sanitizeYoutubeVideoId(url.pathname.replace(/^\//, ""));
-    }
-
-    if (hostname === "youtube.com" || hostname === "www.youtube.com" || hostname === "m.youtube.com" || hostname === "music.youtube.com") {
-      return sanitizeYoutubeVideoId(url.searchParams.get("v") ?? "");
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
-export function splitProviderArtists(value: string) {
-  return value
-    .split(/,|&|;|\band\b/i)
-    .map((artist) => artist.trim())
-    .filter(Boolean);
-}
-
-export function stripHtmlEntities(value: string) {
-  return value
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, "\"")
-    .replace(/&#039;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
-}
-
 function ytDlpJsRuntimeArgs() {
   const configuredRuntime = process.env.NAVICLEAN_YTDLP_JS_RUNTIME?.trim();
   const runtime =
@@ -916,20 +591,6 @@ function safeHostname(value: string) {
 
 function stripYtDlpPrefix(value: string) {
   return value.replace(/^(error|warning):\s*/i, "");
-}
-
-function coverExtension(contentType: string) {
-  const normalizedContentType = contentType.toLowerCase();
-
-  if (normalizedContentType.includes("png")) {
-    return ".png";
-  }
-
-  if (normalizedContentType.includes("webp")) {
-    return ".webp";
-  }
-
-  return ".jpg";
 }
 
 async function canAccess(filePath: string, mode: number) {

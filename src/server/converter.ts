@@ -316,7 +316,7 @@ async function runAudioConvertJobItem(
       await moveFileNoOverwrite(tempPath, item.targetPath);
     } catch (error) {
       if (error instanceof TargetExistsError) {
-        throw new Error(`Target already exists: ${item.targetRelativePath}`);
+        throw new Error(`Target already exists: ${item.targetRelativePath}`, { cause: error });
       }
       throw error;
     }
@@ -326,7 +326,7 @@ async function runAudioConvertJobItem(
       await fs.rm(item.sourcePath);
     } catch (error) {
       await fs.rm(item.targetPath, { force: true }).catch(() => undefined);
-      throw new Error(`Converted output was created, but the original could not be deleted: ${errorMessage(error)}`);
+      throw new Error(`Converted output was created, but the original could not be deleted: ${errorMessage(error)}`, { cause: error });
     }
 
     // The converted file is the same recording, so the user's metadata and skip decisions follow it.

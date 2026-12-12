@@ -272,7 +272,7 @@ async function collectNonMusicFiles(
     const message = `Unable to read ${currentDirectory}: ${(error as Error).message}`;
 
     if (currentDirectory === libraryRoot) {
-      throw new Error(message);
+      throw new Error(message, { cause: error });
     }
 
     errors.push(`${toPosixRelative(libraryRoot, currentDirectory)}: ${(error as Error).message}`);

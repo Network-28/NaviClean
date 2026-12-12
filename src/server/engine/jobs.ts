@@ -24,11 +24,11 @@ import {
   nextAvailableFilePath,
   normalizeStagedAudioFile,
   providerDownloadProfile,
-  providerForUrl,
   recordDownloadProvenance,
   withProviderFormatFallback,
   type ProviderDownloadFormat
 } from "../providers.js";
+import { providerForUrl } from "../provider-urls.js";
 import { engineSettings, type PrivateSettings } from "../settings.js";
 import { sha1, toPosixRelative } from "../utils.js";
 import { LibraryPresence } from "./presence.js";

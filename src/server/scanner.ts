@@ -1,10 +1,16 @@
-import type { IAudioMetadata } from "music-metadata";
-import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { isConfirmedIdentityStatus } from "../shared/identity.js";
-import type { NavidromeMetadataEnrichment, NavidromeMetadataMatchMethod, ScanStatus, TrackFile } from "../shared/types.js";
-import { AudioMetadataCache, isLosslessFormat, musicBrainzIdsFromMetadata, qualityScore, readAudioMetadata, type AudioMetadata } from "./audio-metadata.js";
+import type { IAudioMetadata } from "music-metadata";
+import type { Dirent } from "node:fs";
+import type { ScanStatus, TrackFile } from "../shared/types.js";
+import {
+  AudioMetadataCache,
+  isLosslessFormat,
+  musicBrainzIdsFromMetadata,
+  qualityScore,
+  readAudioMetadata,
+  type AudioMetadata
+} from "./audio-metadata.js";
 import { saveCatalog } from "./catalog.js";
 import { identifyTracks } from "./identification.js";
 import { pathReviewIssue, withIdentity } from "./identity.js";
@@ -16,33 +22,31 @@ import {
   validMetadataOverride,
   type MetadataOverride
 } from "./track-decisions.js";
-import { fetchNavidromeLibraryTracks, searchNavidromeLibraryTrackCandidates, type NavidromeLibraryTrack } from "./navidrome.js";
-import {
-  buildNavidromeMatchIndex,
-  findIndexedNavidromeMatch,
-  navidromeCandidateMatchMethod,
-  navidromeMatchDescription,
-  navidromeRelativePathKey,
-  titleSuffixIsNoise,
-  type NavidromeTrackMatch
-} from "./navidrome-matching.js";
 import type { PrivateSettings } from "./settings.js";
 import { hasTrackKeepIdentityTags, readTrackKeepIdentity } from "./trackkeep.js";
 import { isNaviCleanWorkingFile, recycleStaleWorkingFiles } from "./working-files.js";
 import {
   cleanDisplayValue,
-  normalizeForMatch,
   repairUtf16MojibakeText,
   sha1,
   titleFromFilename,
   toPosixRelative
 } from "./utils.js";
+import { compareWithNavidromeIndex } from "./scan-navidrome.js";
+import {
+  inferMetadataFromPath,
+  isUnknownMetadataValue,
+  knownMetadataValue,
+  normalizeAlbumType,
+  parseYear,
+  structuredPathIdentityReasonForTags
+} from "./scan-path-metadata.js";
 
 export { hasTrackKeepIdentityTags };
 
-type ProgressHandler = (status: Partial<ScanStatus>) => void;
+export type ProgressHandler = (status: Partial<ScanStatus>) => void;
+
 type ParsedCommonTags = IAudioMetadata["common"];
-type StructuredPathIdentityReason = "missing-tags" | "placeholder-tags" | "conflicting-tags";
 
 export class ScanCancelledError extends Error {
   constructor() {
@@ -154,275 +158,6 @@ export async function scanLibrary(settings: PrivateSettings, onProgress?: Progre
   return { tracks: navidromeCompared.tracks, errors, warnings };
 }
 
-async function compareWithNavidromeIndex(settings: PrivateSettings, tracks: TrackFile[], onProgress?: ProgressHandler) {
-  const warnings: string[] = [];
-
-  if (!settings.navidrome.baseUrl || !settings.navidrome.username || !settings.navidrome.password) {
-    return {
-      tracks: tracks.map((track) =>
-        withNavidromeDiagnostic(track, {
-          status: "skipped",
-          code: "settings-missing",
-          message: "The Navidrome index was not checked because its URL, username, or password is missing."
-        })
-      ),
-      warnings: tracks.length
-        ? [`Navidrome index: settings missing; skipped comparison for ${tracks.length.toLocaleString()} files.`]
-        : warnings
-    };
-  }
-
-  let navidromeTracks: NavidromeLibraryTrack[];
-
-  try {
-    navidromeTracks = await fetchNavidromeLibraryTracks(settings);
-  } catch (error) {
-    return {
-      tracks: tracks.map((track) =>
-        withNavidromeDiagnostic(track, {
-          status: "skipped",
-          code: "api-request-failed",
-          message: `The Navidrome index was not checked because the API request failed: ${(error as Error).message}`
-        })
-      ),
-      warnings: [`Navidrome index comparison skipped: ${(error as Error).message}`]
-    };
-  }
-
-  if (navidromeTracks.length === 0) {
-    return {
-      tracks: tracks.map((track) =>
-        withNavidromeDiagnostic(track, {
-          status: "skipped",
-          code: "zero-tracks",
-          message: "Navidrome returned zero indexed tracks; it was not used as a metadata authority."
-        })
-      ),
-      warnings: ["Navidrome index comparison returned no tracks."]
-    };
-  }
-
-  const index = buildNavidromeMatchIndex(navidromeTracks);
-  let matched = 0;
-  let searchFallbackMatched = 0;
-  let searchFallbackFailures = 0;
-  const unmatchedExamples: string[] = [];
-  const unmatchedTracks: Array<{ index: number; track: TrackFile }> = [];
-  const enrichedTracks: TrackFile[] = new Array(tracks.length);
-
-  tracks.forEach((track, trackIndex) => {
-    const navidromeMatch = findIndexedNavidromeMatch(index, track);
-
-    if (!navidromeMatch) {
-      unmatchedTracks.push({ index: trackIndex, track });
-      return;
-    }
-
-    matched += 1;
-    enrichedTracks[trackIndex] = withNavidromeDiagnostic(track, matchedNavidromeDiagnostic(navidromeMatch.method, navidromeTracks.length));
-  });
-
-  onProgress?.({ processedFiles: tracks.length - unmatchedTracks.length });
-  for (let offset = 0; offset < unmatchedTracks.length; offset += 6) {
-    const batch = unmatchedTracks.slice(offset, offset + 6);
-    const batchMatches = await Promise.all(
-      batch.map(async ({ track }) => {
-        try {
-          return await findNavidromeSearchFallbackForFile(settings, track);
-        } catch {
-          if (!hasConfirmedIdentity(track)) {
-            searchFallbackFailures += 1;
-          }
-          return null;
-        }
-      })
-    );
-
-    batch.forEach(({ index: trackIndex, track }, batchIndex) => {
-      const navidromeMatch = batchMatches[batchIndex];
-
-      if (!navidromeMatch) {
-        if (!hasConfirmedIdentity(track) && unmatchedExamples.length < 5) {
-          unmatchedExamples.push(track.relativePath);
-        }
-        enrichedTracks[trackIndex] = withNavidromeDiagnostic(
-          track,
-          hasConfirmedIdentity(track)
-            ? confirmedIdentityDiagnostic(track, navidromeTracks.length)
-            : unmatchedNavidromeDiagnostic(track, navidromeTracks.length)
-        );
-        return;
-      }
-
-      matched += 1;
-      searchFallbackMatched += 1;
-      enrichedTracks[trackIndex] = withNavidromeDiagnostic(track, matchedNavidromeDiagnostic(navidromeMatch.method, navidromeTracks.length));
-    });
-    onProgress?.({ processedFiles: tracks.length - unmatchedTracks.length + offset + batch.length });
-  }
-  const tracksWithUsablePaths = navidromeTracks.filter((track) => track.sourcePathStatus === "usable").length;
-  const tracksWithoutPaths = navidromeTracks.filter((track) => track.sourcePathStatus === "missing").length;
-  const tracksOutsideLibrary = navidromeTracks.filter((track) => track.sourcePathStatus === "outside-library-root").length;
-  const unmatchedDiagnostics = enrichedTracks
-    .map((track) => track.navidromeEnrichment)
-    .filter((diagnostic): diagnostic is NavidromeMetadataEnrichment => Boolean(diagnostic));
-  const noApiMatchCount = unmatchedDiagnostics.filter((diagnostic) => diagnostic.code === "no-api-match").length;
-  const possibleStaleScanCount = unmatchedDiagnostics.filter((diagnostic) => diagnostic.code === "possible-stale-scan").length;
-  const spotifyConfirmedCount = unmatchedDiagnostics.filter((diagnostic) => diagnostic.code === "spotify-confirmed").length;
-
-  warnings.push(
-    `Navidrome index: ${matched.toLocaleString()} matched / ${tracks.length.toLocaleString()} files (${navidromeTracks.length.toLocaleString()} indexed tracks).`
-  );
-
-  if (searchFallbackMatched > 0) {
-    warnings.push(
-      `Navidrome metadata: ${searchFallbackMatched.toLocaleString()} files matched through Navidrome search fallback after the full album catalog did not expose a matching key; these matches succeeded and need no action.`
-    );
-  }
-
-  if (searchFallbackFailures > 0) {
-    warnings.push(
-      `Navidrome metadata: search fallback failed for ${searchFallbackFailures.toLocaleString()} unmatched files.`
-    );
-  }
-
-  if (spotifyConfirmedCount > 0) {
-    warnings.push(
-      `Navidrome metadata: ${spotifyConfirmedCount.toLocaleString()} files did not match Navidrome and retained user-confirmed Spotify metadata; no action is required.`
-    );
-  }
-
-  if (tracksWithoutPaths > 0) {
-    warnings.push(
-      `Navidrome metadata: ${tracksWithoutPaths.toLocaleString()} indexed tracks did not expose a usable path.`
-    );
-  }
-
-  if (tracksOutsideLibrary > 0) {
-    warnings.push(
-      `Navidrome metadata: ${tracksOutsideLibrary.toLocaleString()} indexed tracks point outside the configured library root (${path.resolve(settings.naming.libraryPath)}).`
-    );
-  }
-
-  if (tracksWithUsablePaths < navidromeTracks.length) {
-    warnings.push(
-      `Navidrome metadata: ${(navidromeTracks.length - tracksWithUsablePaths).toLocaleString()} indexed tracks did not expose a usable path under the library mount.`
-    );
-  }
-
-  if (noApiMatchCount > 0) {
-    warnings.push(
-      `Navidrome metadata: ${noApiMatchCount.toLocaleString()} local files did not match any Navidrome API record by absolute path, relative path, filename+size, metadata key, or metadata+size. Review them under Organize > Navidrome unmatched.`
-    );
-  }
-
-  if (possibleStaleScanCount > 0) {
-    warnings.push(
-      `Navidrome metadata: ${possibleStaleScanCount.toLocaleString()} organized local files did not match any Navidrome API record by path or metadata+size. If these files were recently moved, rescan Navidrome; otherwise inspect match details for metadata/path differences and review them under Organize > Navidrome unmatched.`
-    );
-  }
-
-  if (matched < tracks.length && unmatchedExamples.length > 0) {
-    warnings.push(`Navidrome unmatched examples: ${unmatchedExamples.join("; ")}`);
-  }
-
-  return {
-    tracks: enrichedTracks,
-    warnings
-  };
-}
-
-async function findNavidromeSearchFallbackForFile(
-  settings: PrivateSettings,
-  track: TrackFile
-): Promise<NavidromeTrackMatch | null> {
-  const result = await searchNavidromeLibraryTrackCandidates(settings, {
-    album: track.album,
-    albumArtist: track.albumArtist,
-    artist: track.artist,
-    title: track.title
-  });
-  const matches = result.tracks.flatMap((candidate): NavidromeTrackMatch[] => {
-    const method = navidromeCandidateMatchMethod(track, candidate);
-    return method ? [{ track: candidate, method }] : [];
-  });
-
-  if (matches.length !== 1) {
-    return null;
-  }
-
-  return matches[0];
-}
-
-function matchedNavidromeDiagnostic(
-  matchMethod: NavidromeMetadataMatchMethod,
-  indexedTrackCount: number
-): NavidromeMetadataEnrichment {
-  return {
-    status: "matched",
-    code: "matched",
-    message: `Matched the Navidrome index by ${navidromeMatchDescription(matchMethod)}.`,
-    matchMethod,
-    indexedTrackCount
-  };
-}
-
-function withNavidromeDiagnostic(track: TrackFile, navidromeEnrichment: NavidromeMetadataEnrichment): TrackFile {
-  return {
-    ...track,
-    navidromeEnrichment
-  };
-}
-
-function spotifyConfirmedDiagnostic(indexedTrackCount: number): NavidromeMetadataEnrichment {
-  return {
-    status: "skipped",
-    code: "spotify-confirmed",
-    message: "Navidrome did not match this file, so NaviClean retained the user-confirmed Spotify metadata.",
-    indexedTrackCount
-  };
-}
-
-function confirmedIdentityDiagnostic(track: TrackFile, indexedTrackCount: number): NavidromeMetadataEnrichment {
-  if (track.metadataConfidence === "spotify") {
-    return spotifyConfirmedDiagnostic(indexedTrackCount);
-  }
-  return {
-    status: "skipped",
-    code: "identity-confirmed",
-    message: "Navidrome did not match this file; NaviClean retained its confirmed identity metadata.",
-    indexedTrackCount
-  };
-}
-
-function hasConfirmedIdentity(track: TrackFile) {
-  return isConfirmedIdentityStatus(track.identification?.status);
-}
-
-function unmatchedNavidromeDiagnostic(track: TrackFile, indexedTrackCount: number): NavidromeMetadataEnrichment {
-  const possibleStaleScan =
-    track.targetRelativePath &&
-    navidromeRelativePathKey(track.relativePath) === navidromeRelativePathKey(track.targetRelativePath);
-
-  if (possibleStaleScan) {
-    return {
-      status: "unmatched",
-      code: "possible-stale-scan",
-      message:
-        "Navidrome returned tracks, but none matched this organized local file by path, filename+size, metadata key, or metadata+size. If the file was recently moved, rescan Navidrome; otherwise inspect match details for metadata/path differences.",
-      indexedTrackCount
-    };
-  }
-
-  return {
-    status: "unmatched",
-    code: "no-api-match",
-    message:
-      "No Navidrome API record matched this local file by absolute path, relative path, filename+size, metadata key, or metadata+size; NaviClean used local metadata and path inference.",
-    indexedTrackCount
-  };
-}
-
 async function collectAudioFiles(root: string, extensions: Set<string>, recycleRoot: string, onProgress?: ProgressHandler) {
   const files: string[] = [];
   const workingFiles: string[] = [];
@@ -436,7 +171,7 @@ async function collectAudioFiles(root: string, extensions: Set<string>, recycleR
     try {
       entries = await fs.readdir(current, { withFileTypes: true });
     } catch (error) {
-      throw new Error(`Unable to read ${current}: ${(error as Error).message}`);
+      throw new Error(`Unable to read ${current}: ${(error as Error).message}`, { cause: error });
     }
 
     for (const entry of entries) {
@@ -702,319 +437,6 @@ function cleanDisplayText(value: unknown, fallback: string, field: string, issue
   return displayValue;
 }
 
-type InferredMetadata = {
-  album?: string;
-  albumArtist?: string;
-  albumType?: string;
-  artist?: string;
-  discNumber?: number;
-  structuredPath?: boolean;
-  title?: string;
-  trackNumber?: number;
-  year?: number;
-};
-
-function inferMetadataFromPath(relativePath: string): InferredMetadata {
-  const parsedPath = path.posix.parse(relativePath);
-  const folderSegments = parsedPath.dir.split("/").filter(Boolean);
-  const folderName = folderSegments.at(-1);
-  const parentArtistFolderName = folderSegments.at(-2);
-  const structuredFolder = parseStructuredAlbumDirectory(parsedPath.dir);
-  const artistAlbumFolder = folderName?.match(/^(?<artist>.+?)\s+-\s+(?<album>.+)$/);
-  const rawAlbumArtist =
-    structuredFolder?.artist ??
-    artistAlbumFolder?.groups?.artist?.trim() ??
-    (folderName && parentArtistFolderName ? parentArtistFolderName : undefined);
-  const rawAlbum =
-    structuredFolder?.album ??
-    artistAlbumFolder?.groups?.album?.trim() ??
-    (folderName && parentArtistFolderName ? folderName : undefined);
-  const albumArtist = knownMetadataValue(rawAlbumArtist);
-  const album = knownMetadataValue(rawAlbum);
-  const hasFolderIdentity = Boolean((structuredFolder || artistAlbumFolder || (folderName && parentArtistFolderName)) && (albumArtist || album));
-  const filename = inferMetadataFromFilename(parsedPath.name, !hasFolderIdentity);
-  const structuredFilename = inferStructuredTrackFilename(
-    parsedPath.name,
-    rawAlbumArtist,
-    rawAlbum,
-    structuredFolder?.year
-  );
-  const structuredArtist = knownMetadataValue(structuredFilename.artist);
-  const structuredAlbumArtist = knownMetadataValue(structuredFilename.albumArtist || structuredFilename.artist);
-  const structuredAlbum = knownMetadataValue(structuredFilename.album);
-  const structuredPath = hasCompleteStructuredPathIdentity(structuredFilename);
-
-  return {
-    album: album ?? structuredAlbum ?? knownMetadataValue(filename.album),
-    albumArtist: albumArtist ?? structuredAlbumArtist ?? knownMetadataValue(filename.artist),
-    albumType: structuredFolder?.albumType,
-    artist: structuredArtist ?? knownMetadataValue(filename.artist) ?? albumArtist ?? structuredAlbumArtist,
-    discNumber: structuredFilename.discNumber ?? filename.discNumber,
-    structuredPath,
-    title: structuredFilename.title ?? filename.title,
-    trackNumber: structuredFilename.trackNumber ?? filename.trackNumber,
-    year: structuredFolder?.year ?? structuredFilename.year ?? undefined
-  };
-}
-
-function hasCompleteStructuredPathIdentity(value: InferredMetadata) {
-  return Boolean(value.artist && value.album && value.title && value.trackNumber);
-}
-
-function structuredPathIdentityReasonForTags(
-  inferred: InferredMetadata,
-  tags: {
-    album?: string;
-    albumArtist?: string;
-    artist?: string;
-    hasPlaceholderIdentityTag: boolean;
-    title?: string;
-    trackNumber: number | null;
-    year: number | null;
-    originalYear?: number | null;
-  }
-): StructuredPathIdentityReason | null {
-  if (!inferred.structuredPath || !hasCompleteStructuredPathIdentity(inferred)) {
-    return null;
-  }
-
-  if (!tags.artist || !tags.album) {
-    return tags.hasPlaceholderIdentityTag ? "placeholder-tags" : "missing-tags";
-  }
-
-  const albumArtist = tags.albumArtist || tags.artist;
-  const conflicts = [
-    metadataTextDiffers(inferred.albumArtist || inferred.artist || "", albumArtist),
-    metadataTextDiffers(inferred.album || "", tags.album),
-    Boolean(tags.title && metadataTextDiffers(inferred.title || "", tags.title)),
-    Boolean(tags.trackNumber && inferred.trackNumber && tags.trackNumber !== inferred.trackNumber),
-    Boolean(tags.year && inferred.year && tags.year !== inferred.year && tags.originalYear !== inferred.year)
-  ].filter(Boolean).length;
-
-  if (tags.title && hasMeaningfulPathTitleVersion(inferred.title || "", tags.title, inferred.albumArtist || inferred.artist || albumArtist)) {
-    return "conflicting-tags";
-  }
-
-  return conflicts >= 3 ? "conflicting-tags" : null;
-}
-
-function inferStructuredTrackFilename(
-  value: string,
-  albumArtist?: string,
-  album?: string,
-  year?: number | null
-): InferredMetadata {
-  const parsed = parseStandardTrackFilename(value);
-
-  if (parsed?.artist && parsed.album) {
-    const expectedYear = typeof year === "number" ? String(year) : undefined;
-    const artistMatches = !albumArtist || samePathToken(parsed.artist, albumArtist);
-    const albumMatches = !album || samePathToken(parsed.album, album);
-    const yearMatches = !expectedYear || parsed.year === year;
-
-    if (artistMatches && albumMatches && yearMatches) {
-      const nested = parseStandardTrackFilename(parsed.title ?? "");
-
-      if (nested && isUnknownMetadataValue(parsed.artist) && isUnknownMetadataValue(parsed.album)) {
-        return nested;
-      }
-
-      return parsed;
-    }
-  }
-
-  return {};
-}
-
-function parseStandardTrackFilename(value: string): InferredMetadata | null {
-  const standardMatch = value.match(
-    /^(?<artist>.+?)\s+-\s+(?<album>.+?)\s+\((?<year>\d{4}|Unknown Year)\)\s+-\s+(?:(?<medium>\d{1,2})[-_.](?<mediumTrack>\d{1,3})|(?<track>\d{1,3}))\s+-\s+(?<title>.+)$/
-  );
-
-  if (!standardMatch?.groups) {
-    return null;
-  }
-
-  const artist = standardMatch.groups.artist.trim();
-
-  return {
-    album: standardMatch.groups.album.trim(),
-    albumArtist: artist,
-    artist,
-    discNumber: parsePositiveInteger(standardMatch.groups.medium),
-    title: standardMatch.groups.title.trim(),
-    trackNumber: parsePositiveInteger(standardMatch.groups.mediumTrack || standardMatch.groups.track),
-    year: parseYear(standardMatch.groups.year) ?? undefined
-  };
-}
-
-function inferMetadataFromFilename(value: string, allowIdentityFromName: boolean): InferredMetadata {
-  const trackNumbers = inferTrackNumbersFromFileName(value);
-  const cleaned = cleanTrackFileName(value);
-
-  if (!allowIdentityFromName) {
-    return {
-      title: cleaned,
-      ...trackNumbers
-    };
-  }
-
-  const artistAlbumTitleMatch = cleaned.match(/^(?<artist>.+?)\s+-\s+(?<album>.+?)\s+-\s+(?<title>.+)$/);
-
-  if (artistAlbumTitleMatch?.groups) {
-    return {
-      artist: artistAlbumTitleMatch.groups.artist.trim(),
-      album: artistAlbumTitleMatch.groups.album.trim(),
-      title: artistAlbumTitleMatch.groups.title.trim(),
-      ...trackNumbers
-    };
-  }
-
-  const artistTitleMatch = cleaned.match(/^(?<artist>.+?)\s+-\s+(?<title>.+)$/);
-
-  if (artistTitleMatch?.groups) {
-    return {
-      artist: artistTitleMatch.groups.artist.trim(),
-      title: artistTitleMatch.groups.title.trim(),
-      ...trackNumbers
-    };
-  }
-
-  return {
-    title: cleaned,
-    ...trackNumbers
-  };
-}
-
-function cleanTrackFileName(value: string) {
-  return (
-    value
-      .replace(/^\s*\d{4}\s*[-_. ]+\s*/, "")
-      .replace(/^\s*\d{1,2}[-_.]\d{1,2}\s*[-_. ]+\s*/, "")
-      .replace(/^\s*\d{1,3}\s*[-_. ]+\s*/, "")
-      .replace(/\s+/g, " ")
-      .trim() || value
-  );
-}
-
-function inferTrackNumbersFromFileName(value: string) {
-  const combinedDiscTrackMatch = value.match(/^\s*(?<medium>\d{2})(?<track>\d{2})\s*[-_. ]+/);
-
-  if (combinedDiscTrackMatch?.groups) {
-    return {
-      discNumber: parsePositiveInteger(combinedDiscTrackMatch.groups.medium),
-      trackNumber: parsePositiveInteger(combinedDiscTrackMatch.groups.track)
-    };
-  }
-
-  const multiDiscMatch = value.match(/^\s*(?<medium>\d{1,2})[-_.](?<track>\d{1,2})\s*[-_. ]+/);
-
-  if (multiDiscMatch?.groups) {
-    return {
-      discNumber: parsePositiveInteger(multiDiscMatch.groups.medium),
-      trackNumber: parsePositiveInteger(multiDiscMatch.groups.track)
-    };
-  }
-
-  const trackMatch = value.match(/^\s*(?<track>\d{1,3})\s*[-_. ]+/);
-
-  return {
-    discNumber: undefined,
-    trackNumber: parsePositiveInteger(trackMatch?.groups?.track)
-  };
-}
-
-function parseStructuredAlbumDirectory(relativeDirectory: string) {
-  const segments = relativeDirectory.split("/").filter(Boolean);
-  const albumFolderName = segments.at(-1);
-  const parentArtistFolderName = segments.at(-2);
-
-  if (!albumFolderName || !parentArtistFolderName) {
-    return null;
-  }
-
-  const prefix = `${parentArtistFolderName} - `;
-
-  if (!albumFolderName.toLowerCase().startsWith(prefix.toLowerCase())) {
-    return parseStructuredAlbumFolderWithArtist(albumFolderName, parentArtistFolderName);
-  }
-
-  const remainder = albumFolderName.slice(prefix.length);
-  const standardMatch = remainder.match(/^(?<album>.+?)\s+\((?<year>\d{4}|Unknown Year)\)$/);
-
-  if (standardMatch?.groups) {
-    return {
-      album: standardMatch.groups.album.trim(),
-      artist: parentArtistFolderName.trim(),
-      year: parseYear(standardMatch.groups.year)
-    };
-  }
-
-  const yearAlbumMatch = remainder.match(/^(?<year>\d{4}|Unknown Year) - (?<album>.+)$/);
-
-  if (yearAlbumMatch?.groups) {
-    return {
-      album: yearAlbumMatch.groups.album.trim(),
-      artist: parentArtistFolderName.trim(),
-      year: parseYear(yearAlbumMatch.groups.year)
-    };
-  }
-
-  const match = remainder.match(/^(?<albumType>.+?) - (?<year>\d{4}|Unknown Year) - (?<album>.+)$/);
-
-  if (!match?.groups) {
-    return null;
-  }
-
-  return {
-    album: match.groups.album.trim(),
-    albumType: normalizeAlbumType(match.groups.albumType),
-    artist: parentArtistFolderName.trim(),
-    year: parseYear(match.groups.year)
-  };
-}
-
-function parseStructuredAlbumFolderWithArtist(albumFolderName: string, parentArtistFolderName: string) {
-  const standardMatch = albumFolderName.match(
-    /^(?<artist>.+?)\s+-\s+(?<album>.+?)\s+\((?<year>\d{4}|Unknown Year)\)$/
-  );
-
-  if (standardMatch?.groups && samePathToken(standardMatch.groups.artist, parentArtistFolderName)) {
-    return {
-      album: standardMatch.groups.album.trim(),
-      artist: standardMatch.groups.artist.trim(),
-      year: parseYear(standardMatch.groups.year)
-    };
-  }
-
-  const legacyMatch = albumFolderName.match(
-    /^(?<artist>.+?)\s+-\s+(?:(?<albumType>.+?)\s+-\s+)?(?<year>\d{4}|Unknown Year)\s+-\s+(?<album>.+)$/
-  );
-
-  if (!legacyMatch?.groups || !samePathToken(legacyMatch.groups.artist, parentArtistFolderName)) {
-    return null;
-  }
-
-  return {
-    album: legacyMatch.groups.album.trim(),
-    albumType: normalizeAlbumType(legacyMatch.groups.albumType),
-    artist: legacyMatch.groups.artist.trim(),
-    year: parseYear(legacyMatch.groups.year)
-  };
-}
-
-function samePathToken(left: string, right: string) {
-  return pathTokenKey(left) === pathTokenKey(right);
-}
-
-function pathTokenKey(value: string) {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "")
-    .toLowerCase();
-}
-
 function firstCommonString(common: Record<string, unknown> | undefined, keys: string[]) {
   for (const key of keys) {
     const value = common?.[key];
@@ -1032,78 +454,4 @@ function firstCommonString(common: Record<string, unknown> | undefined, keys: st
   }
 
   return undefined;
-}
-
-function parseYear(value: string | undefined) {
-  const match = value?.match(/\b(\d{4})\b/);
-  return match ? Number(match[1]) : null;
-}
-
-function parsePositiveInteger(value?: string) {
-  if (!value) {
-    return undefined;
-  }
-
-  const parsed = Number.parseInt(value.split("/")[0], 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function normalizeAlbumType(value?: string, trackTotal?: number | null) {
-  const albumType = (value || "").trim().toLowerCase();
-
-  if (albumType === "compilation") {
-    return "Compilation";
-  }
-
-  if (albumType === "single") {
-    return typeof trackTotal === "number" && trackTotal >= 4 && trackTotal <= 7 ? "EP" : "Single";
-  }
-
-  if (albumType === "ep") {
-    return "EP";
-  }
-
-  return albumType ? titleCaseAlbumType(albumType) : "";
-}
-
-function knownMetadataValue(value: unknown) {
-  return typeof value === "string" && value.trim() && !isUnknownMetadataValue(value) ? value.trim() : undefined;
-}
-
-function isUnknownMetadataValue(value: unknown) {
-  if (typeof value !== "string") {
-    return false;
-  }
-
-  const normalized = normalizeForMatch(value, { removeBracketedText: false })
-    .replace(/\b(?:\d{4}|unknown year)\b/g, "")
-    .trim();
-
-  return !normalized || normalized === "unknown artist" || normalized === "unknown album" || normalized === "unknown track";
-}
-
-function metadataTextDiffers(left: string, right: string) {
-  return normalizeForMatch(left, { removeBracketedText: false }) !== normalizeForMatch(right, { removeBracketedText: false });
-}
-
-function hasMeaningfulPathTitleVersion(pathTitle: string, tagTitle: string, albumArtist: string) {
-  const match = pathTitle.match(/^(?<base>.+?)\s+\((?<suffix>[^)]*)\)\s*$/);
-
-  if (!match?.groups) {
-    return false;
-  }
-
-  return (
-    normalizeForMatch(match.groups.base, { removeBracketedText: false }) ===
-      normalizeForMatch(tagTitle, { removeBracketedText: false }) &&
-    !titleSuffixIsNoise(match.groups.base, match.groups.suffix, albumArtist)
-  );
-}
-
-function titleCaseAlbumType(value: string) {
-  return value
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
 }

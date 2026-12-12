@@ -23,6 +23,8 @@ import { isTrackKeepManaged, normalizeTrackKeepManagedBy } from "./trackkeep.js"
 import { isInsidePath, mapWithConcurrency, sha1, toPosixRelative } from "./utils.js";
 
 const unknownReleaseYear = "Unknown Year";
+// Control characters are not allowed in file names.
+// eslint-disable-next-line no-control-regex
 const controlCharacters = /[\u0000-\u001f]/g;
 const combiningMarks = /[\u0300-\u036f]/g;
 const reservedWindowsNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -613,7 +615,7 @@ function padTwo(value: number) {
 }
 
 function pathTokenValue(value: string) {
-  return value.replace(/[\/]+/g, " ").replace(/\s+/g, " ").trim();
+  return value.replace(/[/]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function collapseSeparators(value: string) {

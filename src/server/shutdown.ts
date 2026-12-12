@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { stopBackups } from "./backup.js";
 import { closeDb } from "./db.js";
 import { stopBackgroundWork } from "./engine/background.js";
 import { drainLibraryLock } from "./library-lock.js";
@@ -30,6 +31,7 @@ export async function shutdown(server: Server | null, reason: string, options: S
   log(`${reason}: finishing the current library change before stopping.`);
   beginShutdown();
   stopAutoScan();
+  stopBackups();
   stopBackgroundWork();
   cancelScan();
   server?.close();

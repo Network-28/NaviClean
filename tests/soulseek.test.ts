@@ -18,7 +18,7 @@ process.env.NAVICLEAN_DATA_DIR = dataDir;
 await fs.mkdir(library, { recursive: true });
 
 const { parseSharedPath, soulseekCandidates, searchWords, soulseekCandidateId } = await import("../src/server/soulseek/candidates.js");
-const { buildSlskdConfig, soulseekPaths, setSoulseekClientForTests, sweepSoulseekFolders, applySoulseekSettings, stopSoulseek, soulseekStatus } =
+const { buildSlskdConfig, soulseekPaths, setSoulseekClientForTests, sweepSoulseekFolders, applySoulseekSettings, stopSoulseek, soulseekStatus, startupFailureReason } =
   await import("../src/server/soulseek/daemon.js");
 const { SlskdClient } = await import("../src/server/soulseek/client.js");
 const { soulseekSource, soulseekTimings } = await import("../src/server/soulseek/source.js");
@@ -304,6 +304,33 @@ process.on("SIGTERM", () => { server.close(); process.exit(0); });
   await applySoulseekSettings(off);
   assert.equal((await soulseekStatus(off)).state, "off");
   await assert.rejects(fetch(`http://127.0.0.1:${process.env.NAVICLEAN_SOULSEEK_API_PORT}/api/v0/application`));
+});
+
+test("when the Soulseek client refuses to start, the reason it gave is shown", async (t) => {
+  setSoulseekClientForTests(null);
+  const failing = path.join(root, "failing-slskd.sh");
+  // What slskd prints, before exiting with code 0, when a folder it needs is missing.
+  await fs.writeFile(
+    failing,
+    "#!/bin/sh\necho 'Invalid configuration:'\necho '  Web:'\necho \"    The ContentPath field specifies a non-existent directory '/opt/slskd/wwwroot'.\"\nexit 0\n",
+    { mode: 0o755 }
+  );
+  process.env.NAVICLEAN_SLSKD_PATH = failing;
+  process.env.NAVICLEAN_SOULSEEK_API_PORT = String(await freePort());
+  t.after(async () => {
+    delete process.env.NAVICLEAN_SLSKD_PATH;
+    delete process.env.NAVICLEAN_SOULSEEK_API_PORT;
+    await applySoulseekSettings(await settingsModule.updateSettings({ soulseek: { enabled: false } }));
+  });
+
+  const on = await settingsModule.updateSettings({ naming: { libraryPath: library }, soulseek: { acceptSharing: true, enabled: true } });
+  await applySoulseekSettings(on);
+  const status = await soulseekStatus(on);
+  assert.equal(status.state, "error");
+  assert.match(status.message, /exit code 0\): invalid configuration\. The ContentPath field specifies a non-existent directory/);
+
+  assert.equal(startupFailureReason(["[12:00:00 INF] Starting", "[12:00:01 ERR] Could not bind port"]), "Could not bind port");
+  assert.equal(startupFailureReason([]), null);
 });
 
 function pick(value: ReturnType<typeof parseSharedPath>) {

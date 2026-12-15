@@ -4,6 +4,7 @@ import { engineSettings, type PrivateSettings } from "../settings.js";
 import { downloadTracksForRelease } from "../catalog-browse.js";
 import { checkFollowedArtists, releaseCoverUrl, unseenReleaseCount } from "./follows.js";
 import { activeJobCount, createDownloadJob, listReviewItems } from "./jobs.js";
+import { soulseekSource } from "../soulseek/source.js";
 import { downloadSources } from "./sources.js";
 import { dueWanted, markWantedSearching, resetInterruptedWanted, wantedCount } from "./wanted.js";
 
@@ -117,7 +118,13 @@ export async function engineStatus(settings: PrivateSettings): Promise<EngineSta
     reviewCount: listReviewItems().length,
     wantedCount: wantedCount(),
     newReleaseCount: unseenReleaseCount(),
-    sources: sourceStatusCache.value.map((source) => ({ ...source, enabled: !engine.disabledSources.includes(source.id) }))
+    sources: await Promise.all(
+      sourceStatusCache.value.map(async (source) => {
+        // Soulseek's state changes within seconds (starting, connecting, connected), so it is never cached.
+        const live = source.id === "soulseek" ? await soulseekSource.checkAvailability() : source;
+        return { ...source, ...live, enabled: !engine.disabledSources.includes(source.id) };
+      })
+    )
   };
 }
 

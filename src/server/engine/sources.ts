@@ -13,6 +13,7 @@ import {
   type YtDlpSearchEntry
 } from "../providers.js";
 import { extractYoutubeVideoIdFromValue, resolveProviderSource, splitProviderArtists, stripHtmlEntities } from "../provider-urls.js";
+import { soulseekSource } from "../soulseek/source.js";
 import { scoreCandidate, type CandidateFacts } from "./scoring.js";
 
 /**
@@ -34,6 +35,11 @@ export type FetchedAudio = {
   stagedPath: string;
   sourceCodec: string | null;
   sourceBitrateKbps: number | null;
+  /**
+   * Set when the file must keep its own format instead of being encoded to Opus/MP3: a FLAC
+   * stays lossless, and an MP3 is not re-encoded (lossy to lossy only loses quality).
+   */
+  keepFormat?: "flac" | "mp3";
 };
 
 const youtubeConfidentScore = 92;
@@ -157,7 +163,7 @@ export const jioSaavnSource: DownloadSource = {
   fetch: ytDlpFetch
 };
 
-export const downloadSources: DownloadSource[] = [youtubeSource, jioSaavnSource];
+export const downloadSources: DownloadSource[] = [youtubeSource, jioSaavnSource, soulseekSource];
 
 export function sourceById(id: CatalogProviderId) {
   const source = downloadSources.find((candidate) => candidate.id === id);

@@ -190,7 +190,7 @@ export function formatProviderDuration(value?: number) {
 }
 
 export function providerLabel(value: string) {
-  return value === "jiosaavn" ? "JioSaavn" : "YouTube";
+  return value === "jiosaavn" ? "JioSaavn" : value === "soulseek" ? "Soulseek" : "YouTube";
 }
 
 /** "3 min ago", "in 2 h", "yesterday"… for timestamps near now. */

@@ -301,17 +301,33 @@ function CandidateSummary({ candidate }: { candidate: CatalogProviderCandidate }
   return (
     <div className="candidate-summary">
       <span className="provider-pill">{providerLabel(candidate.providerId)}</span>
-      <a href={candidate.url} target="_blank" rel="noreferrer" title="Open source">
-        {candidate.title} <ExternalLink size={12} />
-      </a>
+      {candidate.soulseek ? (
+        <span title={candidate.soulseek.filename}>{candidate.title}</span>
+      ) : (
+        <a href={candidate.url} target="_blank" rel="noreferrer" title="Open source">
+          {candidate.title} <ExternalLink size={12} />
+        </a>
+      )}
       <span className="muted">
-        {candidate.channel ?? candidate.artists.join(", ")} · {formatProviderDuration(candidate.durationMs)} · score {candidate.score.overall}
+        {candidate.soulseek ? `${candidate.artists.join(", ") || "Unknown artist"} · from ${candidate.soulseek.username}` : candidate.channel ?? candidate.artists.join(", ")}
+        {" · "}{formatProviderDuration(candidate.durationMs)}
+        {candidate.audio ? ` · ${audioSummary(candidate.audio)}` : ""} · score {candidate.score.overall}
       </span>
       {candidate.flags?.length ? (
         <span className="flag-row">{candidate.flags.map((flag) => <FlagBadge key={flag} flag={flag} />)}</span>
       ) : null}
     </div>
   );
+}
+
+function audioSummary(audio: NonNullable<CatalogProviderCandidate["audio"]>) {
+  const format = audio.format.toUpperCase();
+  if (audio.lossless) {
+    const depth = audio.bitDepth ? `${audio.bitDepth}-bit` : "";
+    const rate = audio.sampleRate ? `${Math.round(audio.sampleRate / 100) / 10} kHz` : "";
+    return [format, [depth, rate].filter(Boolean).join("/")].filter(Boolean).join(" ");
+  }
+  return audio.bitrateKbps ? `${format} ${audio.bitrateKbps} kbps` : format;
 }
 
 function FlagBadge({ flag }: { flag: string }) {
@@ -323,7 +339,10 @@ function FlagBadge({ flag }: { flag: string }) {
     "music-video": ["Music video", "warning"],
     "third-party": ["Re-upload", "warning"],
     "duration-far": ["Length differs", "danger"],
-    "manual-url": ["Your link", "info"]
+    "manual-url": ["Your link", "info"],
+    lossless: ["Lossless", "success"],
+    "free-slot": ["Ready to send", "info"],
+    "artist-unclear": ["Artist unclear", "warning"]
   };
   if (flag.startsWith("version:")) {
     return <Badge tone="danger">{flag.slice(8)} version</Badge>;

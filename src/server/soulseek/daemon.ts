@@ -324,7 +324,10 @@ async function startProcess(settings: PrivateSettings, config: ReturnType<typeof
     if (current.stopping) {
       return;
     }
-    lastError = lastError ?? `The Soulseek client stopped unexpectedly (${signal ?? `exit code ${code}`}).`;
+    const reason = startupFailureReason();
+    lastError =
+      lastError ??
+      `The Soulseek client stopped unexpectedly (${signal ?? `exit code ${code}`})${reason ? `: ${reason}` : "."}`;
     console.error(`Soulseek: ${lastError}`);
     scheduleRestart();
   });
@@ -393,6 +396,11 @@ function remember(chunk: Buffer) {
   for (const line of chunk.toString("utf8").split(/\r?\n/)) {
     if (line.trim()) {
       recentLog.push(line.trimEnd());
+      // Warnings, errors, and anything outside slskd's normal log format (such as its
+      // "Invalid configuration" report) go to the container log, so failures can be traced.
+      if (!/^\[[^\]]*\b(?:INF|DBG|VRB)\]/.test(line.trim())) {
+        console.log(`[soulseek] ${line.trimEnd()}`);
+      }
     }
   }
   if (recentLog.length > logLines) {
@@ -417,6 +425,24 @@ function recentLoginProblem() {
     }
   }
   return null;
+}
+
+/**
+ * The client's own explanation when it exits: an "Invalid configuration" block, an unhandled
+ * exception, or failing that its last line of output.
+ */
+export function startupFailureReason(lines = recentLog) {
+  const invalid = lines.findIndex((line) => /^Invalid configuration/i.test(line.trim()));
+  if (invalid >= 0) {
+    const details = lines.slice(invalid + 1, invalid + 6).map((line) => line.trim()).filter((line) => line && !/:$/.test(line));
+    return `invalid configuration. ${details.join(" ")}`.trim();
+  }
+  const exception = lines.find((line) => /Unhandled exception|Exception:/i.test(line));
+  if (exception) {
+    return exception.trim();
+  }
+  const last = lines.at(-1)?.replace(/^\[[^\]]*\]\s*/, "").trim();
+  return last || null;
 }
 
 async function emptyDirectory(directory: string) {

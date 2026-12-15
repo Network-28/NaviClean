@@ -48,13 +48,14 @@ RUN apt-get update \
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-COPY --from=slskd /slskd/slskd /opt/slskd/slskd
-COPY --from=slskd /slskd/LICENSE /opt/slskd/LICENSE
+# The whole folder: slskd refuses to start without its wwwroot, even with the web UI off.
+COPY --from=slskd /slskd /opt/slskd
 
 # Fails the build if the Soulseek client can't start on this base image (missing libraries).
 # Checked on amd64 only: .NET under the QEMU emulation used for arm64 builds is unreliable.
 RUN if [ "$(uname -m)" = "x86_64" ]; then \
-      DOTNET_BUNDLE_EXTRACT_BASE_DIR=/tmp/slskd-check /opt/slskd/slskd --version && rm -rf /tmp/slskd-check; \
+      DOTNET_BUNDLE_EXTRACT_BASE_DIR=/tmp/slskd-check /opt/slskd/slskd --version && rm -rf /tmp/slskd-check \
+      && test -d /opt/slskd/wwwroot; \
     fi
 
 RUN mkdir -p /data /music \

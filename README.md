@@ -148,6 +148,16 @@ NaviClean provider downloads use the same standard target-path renderer as the o
 
 Requests come from Discover (MusicBrainz, or Spotify when configured), Following, Wanted, and Upgrades. Each track moves through search → score → download → verify → tag → import, and every step streams to the Downloads page live. Settings → Downloads controls the auto-accept and review scores, verification checks, per-codec bitrate floors, source order, Wanted interval, and follow checks. Only download music you are authorized to access; each request asks you to confirm this.
 
+## Soulseek (optional, off by default)
+
+The Docker image includes a Soulseek client ([slskd](https://github.com/slskd/slskd), AGPL-3.0, unmodified; its license is at `/opt/slskd/LICENSE` in the image). NaviClean runs it for you: it starts only after you turn Soulseek on under **Settings → Downloads → Soulseek**, creates its own Soulseek account, listens on `127.0.0.1` with a key NaviClean generates, and stops when you turn it off or the container stops. There is no separate web UI or setup.
+
+Soulseek works by sharing, so turning it on shares your music library, read-only, with other Soulseek users as a folder called `Music`. Only audio and artwork files are shared; NaviClean's working folders and the recycle bin never are. Other users can see your IP address. **Sharing** in the menu lists what others are downloading from you.
+
+Soulseek results are scored like YouTube and JioSaavn results, from the folder and file names and the file's length. Among matches that are confident enough to download on their own, a FLAC is tried before lossy files. FLAC files stay FLAC and MP3s are not re-encoded; a FLAC that turns out to be converted from a low-bitrate MP3 or AAC fails verification and the next candidate is tried. Every download then goes through the same steps as other sources: its own tags and artwork are removed, it is tagged from MusicBrainz (or Spotify) with Cover Art Archive (or Spotify) artwork, and it is moved into your library. Nothing collects in a downloads folder: Soulseek's copy is removed as soon as the file is moved, and its working folders under `/data/soulseek` are emptied regularly.
+
+It works without any port setup. For more results, publish TCP port `50300` on the container with the same number on both sides (`-p 50300:50300`; Unraid: add a port) and forward it on your router. If you must use a different number, set `NAVICLEAN_SOULSEEK_PORT` to it and publish that number on both sides too.
+
 ## Library artwork
 
 When Navidrome connection settings are saved, NaviClean uses the local Navidrome Subsonic API to resolve artist and album artwork for Library cards. Artwork is proxied through NaviClean so browser image requests use the existing NaviClean session instead of exposing Navidrome tokens. Cards fall back to generated identity tiles when Navidrome is not configured or does not return artwork.

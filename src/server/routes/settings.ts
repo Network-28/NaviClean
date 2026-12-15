@@ -4,6 +4,7 @@ import { backupsView, createBackup } from "../backup.js";
 import { HttpError, route } from "../http.js";
 import { getNavidromeScanStatus, startNavidromeScan, testNavidromeConnection } from "../navidrome.js";
 import { scheduleAutoScan } from "../scan-service.js";
+import { applySoulseekSettings } from "../soulseek/daemon.js";
 import { loadSettings, SettingsValidationError, toSettingsView, updateSettings, type PrivateSettings } from "../settings.js";
 
 export const settingsRouter = Router();
@@ -25,6 +26,8 @@ settingsRouter.put("/settings", route(async (req, res) => {
   }
 
   scheduleAutoScan(next);
+  // Starts, reconfigures, or stops the bundled Soulseek client; returns before it is connected.
+  void applySoulseekSettings(next);
   res.json(toSettingsView(next));
 }));
 

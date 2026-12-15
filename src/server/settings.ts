@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { CatalogProviderId, NamingSettings, QualityCodecFamily, SettingsUpdate, SettingsView } from "../shared/types.js";
+import type { CatalogProviderId, NamingSettings, QualityCodecFamily, SettingsUpdate, SettingsView, SoulseekSettingsView } from "../shared/types.js";
 import { writeJsonAtomic } from "./file-ops.js";
 
 export type EngineSettings = {
@@ -29,6 +30,20 @@ export type MusicBrainzSettings = {
   textSearchEnabled: boolean;
   maxTextLookupsPerScan: number;
   catalogSource: "musicbrainz" | "spotify";
+};
+
+/**
+ * The bundled Soulseek client. NaviClean creates the account and the internal API key itself;
+ * none of it is entered by the user.
+ */
+export type SoulseekSettings = {
+  enabled: boolean;
+  sharingAcceptedAt: string | null;
+  username: string;
+  password: string;
+  apiKey: string;
+  uploadSlots: number;
+  uploadSpeedLimitKiB: number;
 };
 
 export type PrivateSettings = {
@@ -80,6 +95,7 @@ export type PrivateSettings = {
   engine?: EngineSettings;
   quality?: QualitySettings;
   musicbrainz?: MusicBrainzSettings;
+  soulseek?: SoulseekSettings;
 };
 
 export const defaultEngineSettings: EngineSettings = {
@@ -87,7 +103,7 @@ export const defaultEngineSettings: EngineSettings = {
   reviewScore: 55,
   verifyDuration: true,
   verifyFingerprint: true,
-  sourcePriority: ["youtube", "jiosaavn"],
+  sourcePriority: ["youtube", "jiosaavn", "soulseek"],
   disabledSources: [],
   wantedEnabled: true,
   wantedIntervalMinutes: 30,
@@ -110,6 +126,36 @@ export const defaultMusicBrainzSettings: MusicBrainzSettings = {
   maxTextLookupsPerScan: 300,
   catalogSource: "musicbrainz"
 };
+
+export const defaultSoulseekUploadSlots = 3;
+
+/** The port peers connect to. Map the same port on the host; Soulseek tells peers this number. */
+export function soulseekListenPort() {
+  const port = Number.parseInt(process.env.NAVICLEAN_SOULSEEK_PORT || "", 10);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 50300;
+}
+
+export function soulseekSettings(settings: PrivateSettings): SoulseekSettings {
+  return normalizeSoulseekSettings(settings.soulseek);
+}
+
+/** Soulseek downloads only once the user has turned it on and accepted that their library is shared. */
+export function soulseekActive(settings: PrivateSettings) {
+  const soulseek = soulseekSettings(settings);
+  return soulseek.enabled && Boolean(soulseek.sharingAcceptedAt);
+}
+
+export function toSoulseekSettingsView(settings: PrivateSettings): SoulseekSettingsView {
+  const soulseek = soulseekSettings(settings);
+  return {
+    enabled: soulseek.enabled,
+    sharingAcceptedAt: soulseek.sharingAcceptedAt,
+    username: soulseek.username,
+    uploadSlots: soulseek.uploadSlots,
+    uploadSpeedLimitKiB: soulseek.uploadSpeedLimitKiB,
+    listenPort: soulseekListenPort()
+  };
+}
 
 export function engineSettings(settings: PrivateSettings): EngineSettings {
   return normalizeEngineSettings(settings.engine);
@@ -198,7 +244,13 @@ export async function loadSettings(): Promise<PrivateSettings> {
 
   try {
     const raw = await fs.readFile(settingsPath, "utf8");
-    return normalizeSettings(JSON.parse(raw) as Partial<PrivateSettings>);
+    const parsed = JSON.parse(raw) as Partial<PrivateSettings>;
+    const settings = normalizeSettings(parsed);
+    if (!parsed.soulseek?.username || !parsed.soulseek.password || !parsed.soulseek.apiKey) {
+      // The Soulseek account and API key are generated once and must stay the same afterwards.
+      await saveSettings(settings);
+    }
+    return settings;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw error;
@@ -251,7 +303,8 @@ export function toSettingsView(settings: PrivateSettings): SettingsView {
     cleanup: settings.cleanup,
     engine: engineSettings(settings),
     quality: qualitySettings(settings),
-    musicbrainz: musicBrainzSettings(settings)
+    musicbrainz: musicBrainzSettings(settings),
+    soulseek: toSoulseekSettingsView(settings)
   };
 }
 
@@ -271,7 +324,8 @@ export async function updateSettings(update: SettingsUpdate): Promise<PrivateSet
     cleanup: { ...current.cleanup, emptyFolderExclusions: [...current.cleanup.emptyFolderExclusions] },
     engine: engineSettings(current),
     quality: qualitySettings(current),
-    musicbrainz: musicBrainzSettings(current)
+    musicbrainz: musicBrainzSettings(current),
+    soulseek: soulseekSettings(current)
   };
 
   if (update.auth) {
@@ -303,6 +357,28 @@ export async function updateSettings(update: SettingsUpdate): Promise<PrivateSet
 
   if (update.musicbrainz) {
     next.musicbrainz = normalizeMusicBrainzSettings({ ...next.musicbrainz, ...update.musicbrainz });
+  }
+
+  if (update.soulseek) {
+    const soulseek = { ...next.soulseek! };
+    if (update.soulseek.acceptSharing === true && !soulseek.sharingAcceptedAt) {
+      soulseek.sharingAcceptedAt = new Date().toISOString();
+    }
+    if (update.soulseek.enabled === true) {
+      if (!soulseek.sharingAcceptedAt) {
+        throw new SettingsValidationError("Soulseek shares your music library with other users. Accept that before turning it on.");
+      }
+      soulseek.enabled = true;
+    } else if (update.soulseek.enabled === false) {
+      soulseek.enabled = false;
+    }
+    if (typeof update.soulseek.uploadSlots === "number") {
+      soulseek.uploadSlots = clampInteger(update.soulseek.uploadSlots, 1, 20, soulseek.uploadSlots);
+    }
+    if (typeof update.soulseek.uploadSpeedLimitKiB === "number") {
+      soulseek.uploadSpeedLimitKiB = clampInteger(update.soulseek.uploadSpeedLimitKiB, 0, 1_000_000, soulseek.uploadSpeedLimitKiB);
+    }
+    next.soulseek = soulseek;
   }
 
   if (update.navidrome) {
@@ -417,7 +493,8 @@ async function createDefaultSettings(): Promise<PrivateSettings> {
     cleanup: defaultCleanup,
     engine: defaultEngineSettings,
     quality: defaultQualitySettings,
-    musicbrainz: defaultMusicBrainzSettings
+    musicbrainz: defaultMusicBrainzSettings,
+    soulseek: normalizeSoulseekSettings(undefined)
   };
 }
 
@@ -458,11 +535,12 @@ export function normalizeSettings(partial: Partial<PrivateSettings>): PrivateSet
     cleanup: normalizeCleanupSettings(fallback.cleanup, partial.cleanup),
     engine: normalizeEngineSettings(partial.engine),
     quality: normalizeQualitySettings(partial.quality),
-    musicbrainz: normalizeMusicBrainzSettings(partial.musicbrainz)
+    musicbrainz: normalizeMusicBrainzSettings(partial.musicbrainz),
+    soulseek: normalizeSoulseekSettings(partial.soulseek)
   };
 }
 
-const providerIdChoices: CatalogProviderId[] = ["youtube", "jiosaavn"];
+const providerIdChoices: CatalogProviderId[] = ["youtube", "jiosaavn", "soulseek"];
 const qualityCodecFamilies: QualityCodecFamily[] = ["opus", "vorbis", "aac", "mp3", "other"];
 
 function normalizeEngineSettings(partial: Partial<EngineSettings> | undefined): EngineSettings {
@@ -490,6 +568,24 @@ function normalizeEngineSettings(partial: Partial<EngineSettings> | undefined): 
         ? partial.autoDownloadFollowedReleases
         : defaultEngineSettings.autoDownloadFollowedReleases
   };
+}
+
+function normalizeSoulseekSettings(partial: Partial<SoulseekSettings> | undefined): SoulseekSettings {
+  const acceptedAt = typeof partial?.sharingAcceptedAt === "string" && partial.sharingAcceptedAt ? partial.sharingAcceptedAt : null;
+  return {
+    enabled: partial?.enabled === true && acceptedAt !== null,
+    sharingAcceptedAt: acceptedAt,
+    // Soulseek has no sign-up: a new name becomes an account the first time it logs in.
+    username: validSoulseekCredential(partial?.username) ?? `naviclean-${randomBytes(5).toString("hex")}`,
+    password: validSoulseekCredential(partial?.password) ?? randomBytes(18).toString("base64url"),
+    apiKey: typeof partial?.apiKey === "string" && partial.apiKey.length >= 32 ? partial.apiKey : randomBytes(32).toString("hex"),
+    uploadSlots: clampInteger(partial?.uploadSlots, 1, 20, defaultSoulseekUploadSlots),
+    uploadSpeedLimitKiB: clampInteger(partial?.uploadSpeedLimitKiB, 0, 1_000_000, 0)
+  };
+}
+
+function validSoulseekCredential(value: unknown) {
+  return typeof value === "string" && /^[\x21-\x7e]{1,30}$/.test(value) ? value : undefined;
 }
 
 function normalizeQualitySettings(partial: Partial<QualitySettings> | undefined): QualitySettings {

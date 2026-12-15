@@ -1,7 +1,7 @@
 import type { DownloadAttempt, DownloadTrack, DownloadVerification, QualityCodecFamily } from "../../shared/types.js";
 import { cachedAcoustIdLookup, fingerprintFile } from "../identification.js";
 import { textSimilarity } from "../musicbrainz.js";
-import { probeStagedAudioEncoding } from "../providers.js";
+import { execFileAsync, probeStagedAudioEncoding } from "../providers.js";
 import { engineSettings, qualitySettings, type PrivateSettings } from "../settings.js";
 
 export type VerificationResult =
@@ -17,7 +17,7 @@ export async function verifyStagedDownload(
   settings: PrivateSettings,
   track: DownloadTrack,
   stagedPath: string,
-  source: { codec: string | null; bitrateKbps: number | null } = { codec: null, bitrateKbps: null }
+  source: { codec: string | null; bitrateKbps: number | null; lossless?: boolean } = { codec: null, bitrateKbps: null }
 ): Promise<VerificationResult> {
   const engine = engineSettings(settings);
   const quality = qualitySettings(settings);
@@ -48,6 +48,17 @@ export async function verifyStagedDownload(
     );
   }
 
+  if (source.lossless) {
+    const cutoff = await detectLossyCutoff(stagedPath).catch(() => null);
+    if (cutoff) {
+      return fail(
+        "fake-lossless",
+        `The file is labelled lossless, but its sound stops sharply at ${Math.round(cutoff / 100) / 10} kHz, the mark of a file converted from a lower-quality MP3 or AAC.`,
+        verification
+      );
+    }
+  }
+
   const expectedSeconds = track.durationMs > 0 ? track.durationMs / 1000 : null;
   if (engine.verifyDuration && expectedSeconds && encoding?.durationSeconds) {
     const delta = Math.abs(encoding.durationSeconds - expectedSeconds);
@@ -73,6 +84,52 @@ export async function verifyStagedDownload(
   }
 
   return { ok: true, verification };
+}
+
+const cutoffBandsHz = [15_000, 16_000, 17_000, 18_000, 19_000, 20_000];
+
+/**
+ * Finds the brick-wall cutoff that MP3 and AAC encoders leave: loud up to one frequency, then
+ * nearly silent above it. Real recordings fade out gradually instead. Measures 1 kHz-apart bands
+ * of the first 90 seconds and reports the cutoff when one band is over 30 dB quieter than the
+ * one below it and close to silence. Only cutoffs below 20 kHz count, which catches files made
+ * from MP3s up to about 256 kbps and from AAC; a FLAC made from a 320 kbps MP3 can slip through.
+ */
+export async function detectLossyCutoff(filePath: string): Promise<number | null> {
+  const levels = await bandLevels(filePath, cutoffBandsHz);
+  for (let index = 0; index < levels.length - 1; index += 1) {
+    const below = levels[index];
+    const above = levels[index + 1];
+    if (below > -100 && above < -90 && below - above > 30) {
+      return (cutoffBandsHz[index] + cutoffBandsHz[index + 1]) / 2;
+    }
+  }
+  return null;
+}
+
+async function bandLevels(filePath: string, bandsHz: number[]) {
+  const outputs = bandsHz.map((_, index) => `[b${index}]`).join("");
+  const graph = [
+    `[0:a]aformat=channel_layouts=mono,asplit=${bandsHz.length}${outputs}`,
+    ...bandsHz.map((hz, index) => {
+      const band = `bandpass=f=${hz}:width_type=h:w=600`;
+      return `[b${index}]${band},${band},${band},astats=measure_perchannel=none:measure_overall=RMS_level[o${index}]`;
+    })
+  ].join(";");
+  const { stderr } = await execFileAsync(
+    "ffmpeg",
+    [
+      "-hide_banner", "-nostats", "-t", "90", "-i", filePath, "-filter_complex", graph,
+      ...bandsHz.flatMap((_, index) => ["-map", `[o${index}]`, "-f", "null", "-"])
+    ],
+    { maxBuffer: 1024 * 1024 * 4, timeout: 120_000 }
+  );
+  const levels = new Map<number, number>();
+  for (const match of stderr.toString().matchAll(/Parsed_astats_(\d+) @ \S+\] RMS level dB: (\S+)/g)) {
+    const value = Number(match[2]);
+    levels.set(Number(match[1]), Number.isFinite(value) ? value : -200);
+  }
+  return [...levels.entries()].sort(([left], [right]) => left - right).map(([, value]) => value);
 }
 
 /** Allowed length difference: YouTube uploads often add a second or two of silence. */

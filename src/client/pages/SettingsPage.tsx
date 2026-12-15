@@ -1,11 +1,12 @@
-import { Activity, ArrowDown, ArrowUp, Check, Database, Download, Fingerprint, FolderInput, KeyRound, Music2, Save, Shield, SlidersHorizontal } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, Check, Database, Download, Fingerprint, FolderInput, KeyRound, Music2, Power, RefreshCw, Save, Share2, Shield, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { AuthInfo, BackupsView, CatalogProviderId, EngineStatus, QualityCodecFamily, SettingsView } from "../../shared/types";
+import type { AuthInfo, BackupsView, CatalogProviderId, EngineStatus, QualityCodecFamily, SettingsView, SoulseekSettingsView, SoulseekStatus } from "../../shared/types";
 import { api } from "../api";
 import { ActionProgress, MessageScreen } from "../components/common";
 import { Badge, Spinner } from "../components/ui";
 import { formatBytes, formatRelative } from "../lib/format";
-import { navigate, useRoute } from "../lib/router";
+import { navigate, routeHref, useRoute } from "../lib/router";
+import { soulseekStateLabel, soulseekStateTone } from "../lib/soulseek";
 
 type SectionId = "account" | "connections" | "identification" | "downloads" | "library";
 
@@ -25,7 +26,7 @@ const codecLabels: Record<QualityCodecFamily, string> = {
   other: "Other lossy"
 };
 
-const sourceLabels: Record<CatalogProviderId, string> = { youtube: "YouTube", jiosaavn: "JioSaavn" };
+const sourceLabels: Record<CatalogProviderId, string> = { youtube: "YouTube", jiosaavn: "JioSaavn", soulseek: "Soulseek" };
 
 export function SettingsPage({ auth, onAuthChange }: { auth: AuthInfo; onAuthChange: (auth: AuthInfo) => void }) {
   const route = useRoute();
@@ -53,6 +54,14 @@ export function SettingsPage({ auth, onAuthChange }: { auth: AuthInfo; onAuthCha
   }
 
   const update = (next: Partial<SettingsView>) => setSettings({ ...settings, ...next });
+  /** Turning Soulseek on or off saves at once; this keeps the save bar's unsaved-changes check accurate. */
+  const applySavedSoulseek = (soulseek: SoulseekSettingsView) => {
+    setSettings((current) => (current ? { ...current, soulseek: { ...current.soulseek, enabled: soulseek.enabled, sharingAcceptedAt: soulseek.sharingAcceptedAt, username: soulseek.username } } : current));
+    setSavedSnapshot((snapshot) => {
+      const saved = JSON.parse(snapshot) as SettingsView;
+      return JSON.stringify({ ...saved, soulseek: { ...saved.soulseek, enabled: soulseek.enabled, sharingAcceptedAt: soulseek.sharingAcceptedAt, username: soulseek.username } });
+    });
+  };
   const dirty = JSON.stringify(settings) !== savedSnapshot || Boolean(navidromePassword || spotifyClientSecret || acoustIdApiKey);
 
   const save = async (event?: FormEvent) => {
@@ -76,7 +85,8 @@ export function SettingsPage({ auth, onAuthChange }: { auth: AuthInfo; onAuthCha
           cleanup: settings.cleanup,
           engine: settings.engine,
           quality: settings.quality,
-          musicbrainz: settings.musicbrainz
+          musicbrainz: settings.musicbrainz,
+          soulseek: { uploadSlots: settings.soulseek.uploadSlots, uploadSpeedLimitKiB: settings.soulseek.uploadSpeedLimitKiB }
         })
       });
       setSettings(next);
@@ -275,7 +285,12 @@ export function SettingsPage({ auth, onAuthChange }: { auth: AuthInfo; onAuthCha
           </>
         )}
 
-        {section === "downloads" && <DownloadSettings settings={settings} update={update} />}
+        {section === "downloads" && (
+          <>
+            <DownloadSettings settings={settings} update={update} />
+            <SoulseekCard settings={settings} update={update} onSaved={applySavedSoulseek} />
+          </>
+        )}
 
         {section === "library" && (
           <>
@@ -341,7 +356,11 @@ function DownloadSettings({ settings, update }: { settings: SettingsView; update
     update({ catalog: { ...settings.catalog, providers: { ...providers, ...next } } });
 
   useEffect(() => {
-    api<EngineStatus>("/engine/status").then(setStatus).catch(() => undefined);
+    const load = () => api<EngineStatus>("/engine/status").then(setStatus).catch(() => undefined);
+    void load();
+    // Soulseek's availability changes while it starts and connects.
+    const timer = window.setInterval(() => void load(), 10_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const moveSource = (id: CatalogProviderId, direction: -1 | 1) => {
@@ -494,6 +513,147 @@ function DownloadSettings({ settings, update }: { settings: SettingsView; update
         />
       </SettingsCard>
     </>
+  );
+}
+
+function SoulseekCard({
+  settings,
+  update,
+  onSaved
+}: {
+  settings: SettingsView;
+  update: (next: Partial<SettingsView>) => void;
+  onSaved: (soulseek: SoulseekSettingsView) => void;
+}) {
+  const soulseek = settings.soulseek;
+  const [status, setStatus] = useState<SoulseekStatus | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const setSoulseek = (next: Partial<SoulseekSettingsView>) => update({ soulseek: { ...soulseek, ...next } });
+
+  useEffect(() => {
+    const load = () => api<SoulseekStatus>("/soulseek/status").then(setStatus).catch(() => undefined);
+    void load();
+    const timer = window.setInterval(() => void load(), 4_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const switchTo = async (enabled: boolean) => {
+    setBusy(enabled ? "on" : "off");
+    setMessage(null);
+    try {
+      const next = await api<SettingsView>("/settings", {
+        method: "PUT",
+        body: JSON.stringify({ soulseek: enabled ? { acceptSharing: true, enabled: true } : { enabled: false } })
+      });
+      onSaved(next.soulseek);
+      setStatus(await api<SoulseekStatus>("/soulseek/status"));
+      setMessage({ tone: "success", text: enabled ? "Soulseek is on. It takes a minute to connect and to finish listing your library." : "Soulseek is off. Nothing is shared any more." });
+    } catch (caught) {
+      setMessage({ tone: "error", text: (caught as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const newAccount = async () => {
+    setBusy("account");
+    setMessage(null);
+    try {
+      const next = await api<SoulseekStatus>("/soulseek/new-account", { method: "POST" });
+      setStatus(next);
+      onSaved({ ...soulseek, username: next.username });
+      setMessage({ tone: "success", text: `Now using the account ${next.username}.` });
+    } catch (caught) {
+      setMessage({ tone: "error", text: (caught as Error).message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const installed = status?.installed !== false;
+  const state = status?.state ?? (soulseek.enabled ? "starting" : "off");
+  return (
+    <SettingsCard
+      title="Soulseek"
+      icon={Share2}
+      description="An optional extra source with lossless (FLAC) files, run inside NaviClean. Results are scored, verified, tagged, and filed exactly like YouTube and JioSaavn downloads."
+    >
+      <div className="soulseek-actions">
+        <Badge tone={soulseekStateTone(state)}>{soulseekStateLabel(state)}</Badge>
+        {status?.message && <span className="muted">{status.message}</span>}
+      </div>
+
+      {!soulseek.enabled ? (
+        installed && (
+          <div className="soulseek-consent">
+            <strong>Soulseek works by sharing. Turning it on means:</strong>
+            <ul>
+              <li>Your music library is shared, read-only, with other Soulseek users, as a folder called Music. Only audio and artwork are shared; NaviClean's own folders and the recycle bin never are.</li>
+              <li>Other users can see your IP address, and you are uploading files to them. You are responsible for what you share and download where you live.</li>
+              <li>NaviClean creates a Soulseek account for you. You can see what is being downloaded from you on the Sharing page.</li>
+            </ul>
+            <label>
+              <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+              <span>I understand that my library will be shared while Soulseek is on.</span>
+            </label>
+            <button className="primary-button fit" type="button" disabled={!accepted || busy !== null} onClick={() => void switchTo(true)}>
+              {busy === "on" ? <Spinner /> : <Power size={16} />}
+              <span>Turn on Soulseek</span>
+            </button>
+          </div>
+        )
+      ) : (
+        <>
+          <p className="muted">
+            Account <strong>{status?.username ?? soulseek.username}</strong>
+            {status?.sharedFiles !== null && status?.sharedFiles !== undefined && <> · sharing {status.sharedFiles.toLocaleString()} files</>}
+            {status?.scanningShares && <> · listing your library</>}
+          </p>
+          <div className="form-row">
+            <label>
+              Upload slots
+              <select value={soulseek.uploadSlots} onChange={(event) => setSoulseek({ uploadSlots: Number(event.target.value) })}>
+                {[1, 2, 3, 5, 10].map((value) => (
+                  <option key={value} value={value}>{value}{value === 3 ? " (default)" : ""}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Upload speed limit
+              <span className="input-suffix">
+                <input type="number" min={0} max={1000000} value={soulseek.uploadSpeedLimitKiB} onChange={(event) => setSoulseek({ uploadSpeedLimitKiB: Number(event.target.value) })} />
+                <span>KiB/s</span>
+              </span>
+            </label>
+          </div>
+          <p className="supporting-note">
+            0 means no speed limit. Soulseek finds more sources when other users can connect to you: publish TCP port {soulseek.listenPort} on the
+            container (Docker: -p {soulseek.listenPort}:{soulseek.listenPort}; Unraid: add a port with that number) and forward it on your router.
+            It works without that, with fewer results.
+          </p>
+          <div className="soulseek-actions">
+            <a className="secondary-button fit" href={routeHref("sharing")}>
+              <Share2 size={16} />
+              <span>See what's being shared</span>
+            </a>
+            {state === "error" && (
+              <button className="secondary-button fit" type="button" disabled={busy !== null} onClick={() => void newAccount()}>
+                {busy === "account" ? <Spinner /> : <RefreshCw size={16} />}
+                <span>New account</span>
+              </button>
+            )}
+            <button className="secondary-button fit" type="button" disabled={busy !== null} onClick={() => void switchTo(false)}>
+              {busy === "off" ? <Spinner /> : <Power size={16} />}
+              <span>Turn off Soulseek</span>
+            </button>
+          </div>
+        </>
+      )}
+      {!installed && <p className="muted">The Soulseek client is included in the NaviClean Docker image. It isn't available when running NaviClean outside Docker.</p>}
+      {message && <p className={message.tone === "error" ? "form-error" : "form-success"}>{message.text}</p>}
+    </SettingsCard>
   );
 }
 

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { CatalogProviderId, TrackFile } from "../shared/types.js";
+import { qualityScore } from "./audio-metadata.js";
 import { execute } from "./db.js";
 import { buildDuplicateKey } from "./matching.js";
 import type { PrivateSettings } from "./settings.js";
@@ -56,7 +57,8 @@ type ExecFileError = Error & {
   stdout?: Buffer | string;
 };
 
-export type ProviderDownloadFormat = "opus" | "mp3";
+/** Opus and MP3 are what NaviClean encodes to; FLAC is kept as-is when a source already has it. */
+export type ProviderDownloadFormat = "opus" | "mp3" | "flac";
 
 export type ProviderDownloadQuality = 160 | 192 | 256 | 320;
 
@@ -64,9 +66,11 @@ type ProviderDownloadProfile = {
   bitrate: number;
   codec: string;
   container: string;
-  extension: ".opus" | ".mp3";
+  extension: ".opus" | ".mp3" | ".flac";
   format: ProviderDownloadFormat;
-  quality: ProviderDownloadQuality;
+  lossless: boolean;
+  /** The encoding cap in kbps; null for lossless files, which are never re-encoded. */
+  quality: ProviderDownloadQuality | null;
   qualityScore: number;
 };
 
@@ -102,6 +106,19 @@ export function providerDownloadProfile(
   settings: PrivateSettings,
   format: ProviderDownloadFormat = "opus"
 ): ProviderDownloadProfile {
+  if (format === "flac") {
+    // Typical CD-quality FLAC; the next scan replaces these estimates with the file's real values.
+    return {
+      bitrate: 900_000,
+      codec: "FLAC",
+      container: "FLAC",
+      extension: ".flac",
+      format,
+      lossless: true,
+      quality: null,
+      qualityScore: qualityScore(".flac", 900_000, 16, true)
+    };
+  }
   const quality = format === "opus"
     ? settings.catalog.providers.opusQuality
     : settings.catalog.providers.mp3FallbackQuality;
@@ -111,6 +128,7 @@ export function providerDownloadProfile(
     container: format === "opus" ? "Ogg Opus" : "MPEG",
     extension: format === "opus" ? ".opus" : ".mp3",
     format,
+    lossless: false,
     quality,
     qualityScore: format === "opus" ? 900 + quality / 10 : 700 + quality / 10
   };
@@ -457,7 +475,7 @@ export function recordDownloadProvenance(entry: {
   destinationPath: string;
   format: ProviderDownloadFormat;
   providerId: CatalogProviderId;
-  quality: ProviderDownloadQuality;
+  quality: ProviderDownloadQuality | null;
   relativePath: string;
   sourceUrl: string;
   trackKey: string;

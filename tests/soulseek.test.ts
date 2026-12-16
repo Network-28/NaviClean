@@ -162,6 +162,12 @@ test("slskd is configured private: loopback API with NaviClean's key, aliased sh
   assert.equal(shared(`${library}/.naviclean-trash/old.mp3`), false);
   assert.equal(shared(`${library}/.naviclean/tmp/provider-downloads/x.opus`), false);
   assert.equal(shared(`${library}/notes/passwords.txt`), false);
+  // slskd applies the same filters to every folder it walks, so ordinary folders must pass.
+  for (const folder of ["Radiohead", "Radiohead/OK Computer", "Dr.Dre/2001", "Various Artists/Now Vol. 2", "Mr.Kitty/Time"]) {
+    assert.equal(shared(`${library}/${folder}`), true, folder);
+  }
+  assert.equal(shared(`${library}/Radiohead/OK Computer/OK Computer.cue`), false);
+  assert.equal(shared(`${library}/Radiohead/OK Computer/rip.LOG`), false);
   assert.equal(config.transfers.upload.slots, 4);
   assert.equal("speed_limit" in config.transfers.upload, false);
   assert.equal(config.directories.downloads, soulseekPaths(dataDir).downloads);

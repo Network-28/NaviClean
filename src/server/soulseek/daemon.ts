@@ -21,8 +21,13 @@ const stopTimeoutMs = 10_000;
 const restartDelaysMs = [5_000, 30_000, 120_000, 600_000];
 const sweepIntervalMs = 30 * 60 * 1000;
 const logLines = 200;
-/** Only music and artwork are shared: any other file in the library (notes, playlists, NFOs) stays private. */
-const sharedFileFilter = "^(?!.*\\.(?:flac|mp3|m4a|aac|ogg|oga|opus|wav|aiff?|alac|wma|ape|wv|jpe?g|png)$).*$";
+/**
+ * Keeps non-music files (notes, playlists, NFOs, archives, video) private. slskd tests share filters
+ * against directory paths as well as files, so this must list the extensions to hide: an
+ * "everything but audio" pattern matches every folder and hides the whole library.
+ */
+const privateFileFilter =
+  "\\.(?:txt|nfo|log|cue|m3u8?|pls|sfv|md5|ffp|accurip|db|ini|json|xml|csv|pdf|docx?|html?|url|nzb|torrent|zip|rar|7z|tar|gz|sh|exe|bak|tmp|part|lrc|mp4|mkv|avi|mov)$";
 
 type Daemon = {
   process: ChildProcess;
@@ -89,7 +94,7 @@ export function buildSlskdConfig(settings: PrivateSettings, options: { dataDir?:
       // "[Music]" is what peers see instead of the real path.
       directories: [`[Music]${libraryPath}`],
       // NaviClean's own working files, staging folders, and recycle bin are never shared.
-      filters: ["\\.naviclean", sharedFileFilter],
+      filters: ["\\.naviclean", privateFileFilter],
       cache: { retention: 360 }
     },
     transfers: {

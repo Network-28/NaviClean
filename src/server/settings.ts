@@ -127,7 +127,9 @@ export const defaultMusicBrainzSettings: MusicBrainzSettings = {
   catalogSource: "musicbrainz"
 };
 
-export const defaultSoulseekUploadSlots = 3;
+export const defaultSoulseekUploadSlots = 2;
+/** About 8 Mbit/s, so uploads never crowd out a media server sharing the same connection. */
+export const defaultSoulseekUploadSpeedLimitKiB = 1024;
 
 /** The port peers connect to. Map the same port on the host; Soulseek tells peers this number. */
 export function soulseekListenPort() {
@@ -580,7 +582,7 @@ function normalizeSoulseekSettings(partial: Partial<SoulseekSettings> | undefine
     password: validSoulseekCredential(partial?.password) ?? randomBytes(18).toString("base64url"),
     apiKey: typeof partial?.apiKey === "string" && partial.apiKey.length >= 32 ? partial.apiKey : randomBytes(32).toString("hex"),
     uploadSlots: clampInteger(partial?.uploadSlots, 1, 20, defaultSoulseekUploadSlots),
-    uploadSpeedLimitKiB: clampInteger(partial?.uploadSpeedLimitKiB, 0, 1_000_000, 0)
+    uploadSpeedLimitKiB: clampInteger(partial?.uploadSpeedLimitKiB, 0, 1_000_000, defaultSoulseekUploadSpeedLimitKiB)
   };
 }
 

@@ -1,0 +1,9 @@
+- **Soulseek, built in and optional:** NaviClean can now search Soulseek alongside YouTube and JioSaavn. It's off until you turn it on under **Settings → Downloads → Soulseek** and agree that your library will be shared. NaviClean runs the Soulseek client itself and creates its account, so there's nothing else to install or set up. Only audio and artwork are shared, as a folder called Music; NaviClean's working folders and the recycle bin never are.
+- **Lossless downloads:** among matches confident enough to download on their own, a FLAC is tried first and kept as FLAC; MP3s are filed without re-encoding. A FLAC that was converted from a low-bitrate MP3 or AAC fails verification and the next match is tried.
+- **Same tags and paths as every download:** a Soulseek file's own tags and artwork are removed. It is tagged from MusicBrainz (or Spotify) with Cover Art Archive (or Spotify) artwork, and moved to its standard place in your library. Soulseek's own copy is deleted straight away, so no downloads folder fills up.
+- **Sharing page:** a new menu item shows what other Soulseek users are downloading from you, with progress, speed and totals for the last 7 days.
+- **Ports:** Soulseek works without any port setup. For more results, publish TCP port `50300` on the container with the same number on both sides (Compose: uncomment the `50300:50300` line; Unraid: add a port) and forward it on your router.
+
+Nothing changes for you unless you turn Soulseek on. The image is about 120 MB larger because it includes the Soulseek client ([slskd](https://github.com/slskd/slskd), AGPL-3.0, unmodified).
+
+**Update:** on Unraid, Docker tab → NaviClean → **Force update**. With Compose: `docker compose pull && docker compose up -d`. Image: `ghcr.io/network-28/naviclean:v1.0.0` (also `:latest`).

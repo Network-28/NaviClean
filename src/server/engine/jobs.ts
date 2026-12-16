@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type {
   CatalogProviderCandidate,
+  CatalogProviderId,
   DownloadAttempt,
   DownloadItemStatus,
   DownloadJob,
@@ -29,7 +30,7 @@ import {
   type ProviderDownloadFormat
 } from "../providers.js";
 import { providerForUrl } from "../provider-urls.js";
-import { engineSettings, type PrivateSettings } from "../settings.js";
+import { engineSettings, soulseekActive, type PrivateSettings } from "../settings.js";
 import { sha1, toPosixRelative } from "../utils.js";
 import { LibraryPresence } from "./presence.js";
 import { quarantineCandidate, quarantinedCandidateIds } from "./quarantine.js";
@@ -435,7 +436,9 @@ async function processItem(job: DownloadJob, item: DownloadJobItem) {
 async function searchCandidates(settings: PrivateSettings, track: DownloadTrack) {
   const engine = engineSettings(settings);
   const quarantined = quarantinedCandidateIds(track.key);
-  const enabled = engine.sourcePriority.filter((id) => !engine.disabledSources.includes(id));
+  const enabled = engine.sourcePriority.filter(
+    (id) => !engine.disabledSources.includes(id) && (id !== "soulseek" || soulseekActive(settings))
+  );
   const errors: string[] = [];
   const results = await Promise.all(
     enabled.map(async (sourceId) => {
@@ -448,20 +451,34 @@ async function searchCandidates(settings: PrivateSettings, track: DownloadTrack)
     })
   );
 
-  const candidates = results
-    .flat()
-    .filter((candidate) => !quarantined.has(candidate.id))
-    .sort((left, right) => {
-      const scoreDelta = right.score.overall - left.score.overall;
-      // Source priority only breaks near-ties; a clearly better match wins wherever it came from.
-      return Math.abs(scoreDelta) > 2 ? scoreDelta : enabled.indexOf(left.providerId) - enabled.indexOf(right.providerId) || scoreDelta;
-    })
-    .slice(0, maxCandidatesKept);
+  const candidates = rankCandidates(
+    results.flat().filter((candidate) => !quarantined.has(candidate.id)),
+    enabled,
+    engine.autoAcceptScore
+  ).slice(0, maxCandidatesKept);
 
   if (candidates.length === 0 && errors.length === enabled.length && errors.length > 0) {
     throw new Error(errors.join(" "));
   }
   return candidates;
+}
+
+/**
+ * Orders candidates from every source. A clearly better match wins wherever it came from, and
+ * source priority breaks near-ties. One exception: among matches confident enough to download
+ * on their own, a lossless file is tried before lossy ones, since both must pass the same checks.
+ */
+export function rankCandidates(candidates: CatalogProviderCandidate[], priority: CatalogProviderId[], autoAcceptScore: number) {
+  const confidentLossless = (candidate: CatalogProviderCandidate) =>
+    candidate.score.overall >= autoAcceptScore && candidate.audio?.lossless === true ? 1 : 0;
+  return [...candidates].sort((left, right) => {
+    const losslessDelta = confidentLossless(right) - confidentLossless(left);
+    if (losslessDelta !== 0) {
+      return losslessDelta;
+    }
+    const scoreDelta = right.score.overall - left.score.overall;
+    return Math.abs(scoreDelta) > 2 ? scoreDelta : priority.indexOf(left.providerId) - priority.indexOf(right.providerId) || scoreDelta;
+  });
 }
 
 /** Downloads, verifies, tags, and imports one candidate. Returns "retry" when the source was rejected. */
@@ -484,14 +501,18 @@ async function acquireCandidate(
     let fetched: FetchedAudio & { format: ProviderDownloadFormat };
     try {
       fetched = await withProviderFormatFallback(settings, async (format) => {
-        const profile = providerDownloadProfile(settings, format);
+        const quality = providerDownloadProfile(settings, format).quality ?? settings.catalog.providers.opusQuality;
         const raw = await source.fetch(candidate, {
           stagingDirectory,
           fileBase: `nc-${item.id}`,
           format,
-          quality: profile.quality
+          quality
         });
-        const stagedPath = await normalizeStagedAudioFile({ format, quality: profile.quality, stagedPath: raw.stagedPath });
+        if (raw.keepFormat) {
+          // Lossless stays lossless, and an MP3 is filed as it came rather than re-encoded.
+          return { ...raw, format: raw.keepFormat };
+        }
+        const stagedPath = await normalizeStagedAudioFile({ format, quality, stagedPath: raw.stagedPath });
         return { ...raw, stagedPath, format };
       });
     } catch (error) {
@@ -512,7 +533,8 @@ async function acquireCandidate(
 
     const verification = await verifyStagedDownload(settings, item.track, fetched.stagedPath, {
       codec: fetched.sourceCodec,
-      bitrateKbps: fetched.sourceBitrateKbps
+      bitrateKbps: fetched.sourceBitrateKbps,
+      lossless: fetched.format === "flac"
     });
     item.verification = verification.verification;
     if (!verification.ok) {

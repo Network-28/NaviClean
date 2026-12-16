@@ -15,6 +15,7 @@ import {
   Radio,
   RefreshCw,
   Settings,
+  Share2,
   Shield,
   Sparkles,
   Sun,
@@ -38,6 +39,7 @@ import { DiscoverPage } from "./pages/DiscoverPage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { DuplicatesPage } from "./pages/DuplicatesPage";
 import { FollowingPage } from "./pages/FollowingPage";
+import { SharingPage } from "./pages/SharingPage";
 import { GuidePage } from "./pages/GuidePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { OrganizePage } from "./pages/OrganizePage";
@@ -73,7 +75,8 @@ const navGroups: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { id: "discover", label: "Discover", icon: Music2, subtitle: "Search MusicBrainz and request albums or tracks" },
       { id: "downloads", label: "Downloads", icon: Download, subtitle: "Queue, review held matches, and wanted tracks" },
-      { id: "following", label: "Following", icon: Radio, subtitle: "Artists you follow and their new releases" }
+      { id: "following", label: "Following", icon: Radio, subtitle: "Artists you follow and their new releases" },
+      { id: "sharing", label: "Sharing", icon: Share2, subtitle: "What other Soulseek users are downloading from your library" }
     ]
   },
   {
@@ -268,6 +271,7 @@ function Shell({
             {page === "discover" && <DiscoverPage route={route} onOpenSettings={goSettings} />}
             {page === "downloads" && <DownloadsPage route={route} />}
             {page === "following" && <FollowingPage />}
+            {page === "sharing" && <SharingPage />}
             {page === "cleanup" && <CleanupPage route={route} onOpenSettings={goSettings} />}
             {page === "convert" && <ConvertPage onChanged={refreshStats} />}
             {page === "trash" && <TrashPage />}

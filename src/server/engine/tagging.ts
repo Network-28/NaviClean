@@ -51,7 +51,7 @@ export function downloadTrackToTrackFile(
     bitsPerSample: null,
     codec: profile.codec,
     container: profile.container,
-    lossless: false,
+    lossless: profile.lossless,
     duplicateKey: "",
     qualityScore: profile.qualityScore,
     targetPath: "",

@@ -4,6 +4,7 @@ import { closeDb } from "./db.js";
 import { stopBackgroundWork } from "./engine/background.js";
 import { drainLibraryLock } from "./library-lock.js";
 import { cancelScan, stopAutoScan } from "./scan-service.js";
+import { stopSoulseek } from "./soulseek/daemon.js";
 import { beginShutdown, isShuttingDown } from "./shutdown-signal.js";
 
 /** How long to wait for the current file operation before exiting anyway. */
@@ -39,6 +40,8 @@ export async function shutdown(server: Server | null, reason: string, options: S
   server?.closeIdleConnections();
   server?.closeAllConnections();
 
+  // The Soulseek client stops alongside the library drain, not after it.
+  const soulseekStopped = stopSoulseek().catch((error) => log(`Could not stop the Soulseek client cleanly: ${(error as Error).message}`));
   let timer: NodeJS.Timeout | undefined;
   const drained = await Promise.race([
     drainLibraryLock().then(() => true),
@@ -47,6 +50,7 @@ export async function shutdown(server: Server | null, reason: string, options: S
     })
   ]);
   clearTimeout(timer);
+  await soulseekStopped;
 
   if (!drained) {
     log(`A library change was still running after ${Math.round(drainTimeoutMs / 1000)} s; stopping anyway.`);

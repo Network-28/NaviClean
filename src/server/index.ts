@@ -17,10 +17,12 @@ import { organizeRouter } from "./routes/organize.js";
 import { recycleBinRouter } from "./routes/recycle-bin.js";
 import { scanRouter } from "./routes/scan.js";
 import { settingsRouter } from "./routes/settings.js";
+import { soulseekRouter } from "./routes/soulseek.js";
 import { spotifyRouter } from "./routes/spotify.js";
 import { getScanStatus, scheduleAutoScan } from "./scan-service.js";
 import { securityHeaders } from "./security-headers.js";
 import { loadSettings } from "./settings.js";
+import { applySoulseekSettings } from "./soulseek/daemon.js";
 import { installShutdownHandlers } from "./shutdown.js";
 import { isShuttingDown } from "./shutdown-signal.js";
 
@@ -50,7 +52,7 @@ app.use(express.json({ limit: "2mb" }));
 
 app.use("/api", authRouter);
 app.use("/api", requireAuth);
-app.use("/api", settingsRouter, spotifyRouter, scanRouter, libraryRouter, organizeRouter, recycleBinRouter);
+app.use("/api", settingsRouter, spotifyRouter, scanRouter, libraryRouter, organizeRouter, recycleBinRouter, soulseekRouter);
 registerEngineRoutes(app, loadSettings, () => [{ type: "scan", status: getScanStatus() }]);
 
 if (process.env.NODE_ENV === "production") {
@@ -75,6 +77,9 @@ const server = app.listen(port, () => {
   initializeDownloadEngine(loadSettings);
   setEngineStatusSettingsLoader(loadSettings);
   startBackgroundWork(loadSettings);
+  void loadSettings()
+    .then(applySoulseekSettings)
+    .catch((error) => console.error("Failed to start Soulseek:", error));
 });
 
 installShutdownHandlers(server);

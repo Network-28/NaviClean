@@ -21,10 +21,10 @@ const identitySteps = [
 ];
 
 const downloadSteps = [
-  "Search: YouTube and JioSaavn are searched and every result is scored for title, artist, length, and album. Live, remix, cover, karaoke, sped-up, and re-upload results are penalized; official Topic uploads get a bonus.",
+  "Search: YouTube and JioSaavn (and Soulseek, if you turned it on) are searched and every result is scored for title, artist, length, and album. Live, remix, cover, karaoke, sped-up, and re-upload results are penalized; official Topic uploads get a bonus. Among confident matches, a lossless Soulseek file is tried first.",
   "Decide: a score of 80 or more downloads automatically, 55 to 80 waits in the review queue, and anything lower goes to Wanted. You can change both thresholds in Settings.",
-  "Verify: the download must meet your quality floor, match the release track's length, and, when AcoustID is on, fingerprint as the same song. A source that fails is quarantined and the next candidate is tried.",
-  "Import: the file is tagged with the release metadata, cover art, and MusicBrainz IDs, then moved to its standard path. Navidrome picks it up on its next scan."
+  "Verify: the download must meet your quality floor, match the release track's length, and, when AcoustID is on, fingerprint as the same song. A FLAC must also not be a converted MP3 or AAC. A source that fails is quarantined and the next candidate is tried.",
+  "Import: whatever the source, its own tags and artwork are discarded. The file is tagged with the release metadata, cover art, and MusicBrainz IDs from what you requested (MusicBrainz and the Cover Art Archive, or Spotify for a Spotify album), then moved to its standard path. Navidrome picks it up on its next scan."
 ];
 
 const scenarios = [

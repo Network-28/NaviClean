@@ -71,6 +71,60 @@ export type CatalogSettingsView = {
   discovery: DiscoverySettingsView;
 };
 
+export type SoulseekSettingsView = {
+  enabled: boolean;
+  /** When the user accepted that enabling Soulseek shares their library. */
+  sharingAcceptedAt: string | null;
+  username: string;
+  uploadSlots: number;
+  /** Total upload speed limit in KiB/s; 0 means unlimited. */
+  uploadSpeedLimitKiB: number;
+  listenPort: number;
+};
+
+export type SoulseekSettingsUpdate = {
+  enabled?: boolean;
+  acceptSharing?: boolean;
+  uploadSlots?: number;
+  uploadSpeedLimitKiB?: number;
+};
+
+export type SoulseekState = "off" | "unavailable" | "starting" | "connecting" | "connected" | "error";
+
+export type SoulseekStatus = {
+  installed: boolean;
+  enabled: boolean;
+  state: SoulseekState;
+  message: string;
+  username: string;
+  listenPort: number;
+  sharedFiles: number | null;
+  sharedDirectories: number | null;
+  scanningShares: boolean;
+};
+
+export type SoulseekUpload = {
+  id: string;
+  username: string;
+  /** Path as the peer sees it, inside the shared "Music" folder. */
+  filename: string;
+  size: number;
+  bytesTransferred: number;
+  percentComplete: number;
+  averageSpeed: number;
+  state: string;
+  requestedAt: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  placeInQueue: number | null;
+};
+
+export type SoulseekUploadsView = {
+  status: SoulseekStatus;
+  uploads: SoulseekUpload[];
+  totals: { active: number; queued: number; completed: number; failed: number; bytesSent: number; peers: number };
+};
+
 export type SpotifyArtistSummary = {
   id: string;
   name: string;
@@ -184,7 +238,7 @@ export type SpotifyCatalogDownloadQueueRequest = {
   rightsConfirmed?: boolean;
 };
 
-export type CatalogProviderId = "jiosaavn" | "youtube";
+export type CatalogProviderId = "jiosaavn" | "youtube" | "soulseek";
 
 export type CatalogProviderCandidateScore = {
   albumScore?: number;
@@ -207,6 +261,28 @@ export type CatalogProviderCandidate = {
   /** Scoring notes such as "topic-channel", "isrc-match", or "version:live". */
   flags?: string[];
   channel?: string;
+  /** Audio details the source reported before downloading (Soulseek shares list them). */
+  audio?: CandidateAudio;
+  /** The peer and file a Soulseek candidate downloads from. */
+  soulseek?: SoulseekCandidateSource;
+};
+
+export type CandidateAudio = {
+  /** Lowercase file extension without the dot, e.g. "flac" or "mp3". */
+  format: string;
+  lossless: boolean;
+  bitrateKbps?: number;
+  bitDepth?: number;
+  sampleRate?: number;
+};
+
+export type SoulseekCandidateSource = {
+  username: string;
+  filename: string;
+  size: number;
+  freeUploadSlot: boolean;
+  queueLength: number;
+  uploadSpeed: number;
 };
 
 /** One track to acquire, independent of whether MusicBrainz or Spotify described it. */
@@ -257,7 +333,7 @@ export type DownloadVerification = {
 export type DownloadAttempt = {
   candidateId: string;
   at: string;
-  reason: "duration-mismatch" | "fingerprint-mismatch" | "low-quality" | "download-failed" | "not-better";
+  reason: "duration-mismatch" | "fingerprint-mismatch" | "low-quality" | "fake-lossless" | "download-failed" | "not-better";
   message: string;
 };
 
@@ -441,7 +517,8 @@ export type ServerEvent =
   | { type: "download-item"; jobId: string; item: DownloadJobItem }
   | { type: "engine"; status: EngineStatus }
   | { type: "catalog-changed"; updatedAt: string | null }
-  | { type: "convert-job"; job: AudioConvertJob };
+  | { type: "convert-job"; job: AudioConvertJob }
+  | { type: "soulseek"; status: SoulseekStatus };
 
 export type SpotifyCatalogDownloadPreviewItem = {
   candidates: CatalogProviderCandidate[];
@@ -528,6 +605,7 @@ export type SettingsView = {
   engine: EngineSettingsView;
   quality: QualitySettingsView;
   musicbrainz: MusicBrainzSettingsView;
+  soulseek: SoulseekSettingsView;
 };
 
 export type SettingsUpdate = {
@@ -565,6 +643,7 @@ export type SettingsUpdate = {
   engine?: Partial<EngineSettingsView>;
   quality?: { minimumBitrateKbps?: Partial<Record<QualityCodecFamily, number>> };
   musicbrainz?: Partial<MusicBrainzSettingsView>;
+  soulseek?: SoulseekSettingsUpdate;
 };
 
 export type NavidromeMetadataMatchMethod =

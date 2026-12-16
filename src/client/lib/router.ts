@@ -9,6 +9,7 @@ export type PageId =
   | "discover"
   | "downloads"
   | "following"
+  | "sharing"
   | "cleanup"
   | "convert"
   | "trash"
@@ -20,7 +21,7 @@ export type Route = { page: PageId; params: URLSearchParams };
 
 const pageIds = new Set<PageId>([
   "dashboard", "library", "organize", "duplicates", "upgrades", "discover", "downloads",
-  "following", "cleanup", "convert", "trash", "diagnostics", "settings", "guide"
+  "following", "sharing", "cleanup", "convert", "trash", "diagnostics", "settings", "guide"
 ]);
 
 /** Routes live in the URL hash (#/discover?artist=…) so refreshes and the back button keep your place. */

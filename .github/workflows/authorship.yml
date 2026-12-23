@@ -1,13 +1,15 @@
 name: Authorship check
 
 # Fails if a pushed commit or tag is authored, committed or tagged by an AI tool
-# or bot, or carries an AI co-author trailer / attribution footer.
+# or bot, or carries an AI co-author trailer / attribution footer. Also fails if
+# a pull request's title or description has one; editing the text re-runs the check.
 # Other identities that aren't thedinz's noreply address are reported as warnings.
 on:
   push:
     branches: ["**"]
     tags: ["**"]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -30,11 +32,17 @@ jobs:
           AFTER: ${{ github.sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           ID="thedinz <68015411+thedinz@users.noreply.github.com>"
           WEB="GitHub <noreply@github.com>"
           AI_ID='claude|codex|openai|anthropic|chatgpt|copilot|cursor|devin|\[bot\]'
           AI_MSG='^(co-authored-by:|.*generated with \[?(claude|codex|chatgpt|copilot))|(noreply@anthropic\.com|codex@openai\.com)'
+          AI_NAME='(claude|codex|chatgpt|openai|anthropic|copilot|gemini|cursor|devin|ai)'
+          AI_PR="$AI_MSG"'|^claude-session:|claude-projects-attribution|claude\.(ai|com)/|🤖'
+          AI_PR="$AI_PR|\\b(generated|written|authored|created|made|assisted) (with|by|using) (an? )?[[*_\`]*$AI_NAME\\b"
+          AI_PR="$AI_PR|\\b${AI_NAME/|cursor/}[- ](generated|written|authored|created|assisted)\\b"
           bad=0
 
           check_id() {  # $1 = label, $2 = "name <email>"
@@ -49,6 +57,10 @@ jobs:
 
           if [ "$EVENT" = pull_request ]; then
             commits=$(git rev-list "$PR_BASE..$PR_HEAD")
+            pr_text="$PR_TITLE"$'\n'"$PR_BODY"
+            if grep -qiE "$AI_PR" <<<"$pr_text"; then
+              echo "::error::The pull request title or description has AI attribution. Edit it out and this check runs again: $(grep -m1 -iE "$AI_PR" <<<"$pr_text" | tr -d '\r')"; bad=1
+            fi
           elif [ "$REF_TYPE" = tag ]; then
             commits=""
             if [ "$(git cat-file -t "refs/tags/$REF_NAME")" = tag ]; then

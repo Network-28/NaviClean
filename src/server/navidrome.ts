@@ -36,6 +36,7 @@ type ScanStatusResponse = {
     lastScan?: string;
     error?: string;
     scanType?: string;
+    /** Nanoseconds, unlike the seconds used elsewhere in the API. */
     elapsedTime?: number | string;
   };
 };
@@ -81,7 +82,7 @@ type NavidromeSong = {
   size?: number | string;
   suffix?: string;
   path?: string;
-  isrc?: string;
+  isrc?: string | string[];
 };
 
 export type NavidromeLibraryTrackPathStatus = "usable" | "missing" | "outside-library-root";
@@ -399,7 +400,7 @@ function navidromeLibraryTrackFromSong(
     bitrate: kilobitsToBits(positiveInteger(song.bitRate)),
     size: positiveInteger(song.size),
     suffix: stringValue(song.suffix),
-    isrc: stringValue(song.isrc) || null
+    isrc: asArray(song.isrc).map(stringValue).find(Boolean) ?? null
   };
 }
 
@@ -623,7 +624,7 @@ function navidromeScanStatusFromResponse(
     lastScan: lastScan && !lastScan.startsWith("0001-") ? lastScan : null,
     error: stringValue(status?.error) || null,
     scanType: stringValue(status?.scanType) || null,
-    elapsedSeconds: nonnegativeIntegerOrNull(status?.elapsedTime)
+    elapsedSeconds: nanosecondsToSeconds(status?.elapsedTime)
   };
 }
 
@@ -724,6 +725,11 @@ function nonnegativeIntegerOrNull(value: unknown) {
   }
 
   return Math.floor(parsed);
+}
+
+function nanosecondsToSeconds(value: unknown) {
+  const nanoseconds = nonnegativeIntegerOrNull(value);
+  return nanoseconds === null ? null : Math.floor(nanoseconds / 1_000_000_000);
 }
 
 function kilobitsToBits(value: number | null) {

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { fetchNavidromeArtwork, getNavidromeScanStatus, startNavidromeScan } from "../src/server/navidrome.js";
+import {
+  fetchNavidromeArtwork,
+  fetchNavidromeLibraryTracks,
+  getNavidromeScanStatus,
+  startNavidromeScan
+} from "../src/server/navidrome.js";
 import type { PrivateSettings } from "../src/server/settings.js";
 
 test("album artwork resolves through Navidrome search3 and getCoverArt", async () => {
@@ -90,7 +95,7 @@ test("Navidrome scan status maps getScanStatus response", async () => {
           folderCount: 7,
           lastScan: "2026-07-07T12:30:00Z",
           scanType: "quick",
-          elapsedTime: 15
+          elapsedTime: 15_978_743_596
         }
       }
     });
@@ -175,6 +180,49 @@ test("Navidrome scan status skips the API when connection settings are missing",
       scanType: null,
       elapsedSeconds: null
     });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Navidrome library tracks read the ISRC from a list or plain text", async () => {
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+
+    if (url.pathname.endsWith("/rest/getAlbumList2.view")) {
+      return jsonResponse({
+        "subsonic-response": { status: "ok", albumList2: { album: [{ id: "album-id", name: "Album" }] } }
+      });
+    }
+
+    assert.equal(url.pathname, "/rest/getAlbum.view");
+
+    return jsonResponse({
+      "subsonic-response": {
+        status: "ok",
+        album: {
+          id: "album-id",
+          name: "Album",
+          song: [
+            { id: "list", title: "List", isrc: ["USRC17607839", "USRC17607840"] },
+            { id: "text", title: "Text", isrc: "USRC17607841" },
+            { id: "empty", title: "Empty", isrc: [] },
+            { id: "missing", title: "Missing" }
+          ]
+        }
+      }
+    });
+  }) as typeof fetch;
+
+  try {
+    const tracks = await fetchNavidromeLibraryTracks(settings("/music"));
+
+    assert.deepEqual(
+      tracks.map((track) => [track.id, track.isrc]),
+      [["list", "USRC17607839"], ["text", "USRC17607841"], ["empty", null], ["missing", null]]
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
